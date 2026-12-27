@@ -1,0 +1,14 @@
+{
+  "type": 5,
+  "size": "small",
+  "program": "examples/shop",
+  "checks": [{"signature": "orders.money", "is": "fn money(cents: Int, currency: Str) -> Str"}],
+  "solution": [
+    {"file": "orders.hw", "old": "fn money(cents: Int) -> Str", "new": "fn money(cents: Int, currency: Str) -> Str"},
+    {"file": "orders.hw", "old": "else { rest })", "new": "else { rest }) + \" \" + currency"},
+    {"file": "orders.hw", "old": "money(first)", "new": "money(first, \"EUR\")"},
+    {"file": "orders.hw", "old": "\"5.00 cash", "new": "\"5.00 EUR cash"},
+    {"file": "report.hw", "old": "orders.money(orders.total(order))", "new": "orders.money(orders.total(order), \"EUR\")"},
+    {"file": "report.hw", "old": "split(parts[2], \".\")", "new": "split(split(parts[2], \" \")[0], \".\")"}
+  ]
+}

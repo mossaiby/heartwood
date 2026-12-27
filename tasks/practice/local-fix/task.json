@@ -1,0 +1,12 @@
+{
+  "type": 3,
+  "size": "small",
+  "program": "examples/shop",
+  "start": [
+    {"file": "orders.hw", "old": "  return if rows % size == 0 { full } else { full + 1 }\n", "new": "  return full\n"},
+    {"file": "orders.hw", "old": "test \"pages round up\" {\n  assert page_count(0, PAGE_SIZE) == 0\n  assert page_count(1, PAGE_SIZE) == 1\n  assert page_count(50, PAGE_SIZE) == 2\n}\n", "new": "test \"two full pages\" {\n  assert page_count(50, PAGE_SIZE) == 2\n}\n"}
+  ],
+  "solution": [
+    {"file": "orders.hw", "old": "  return full\n", "new": "  return if rows % size == 0 { full } else { full + 1 }\n"}
+  ]
+}

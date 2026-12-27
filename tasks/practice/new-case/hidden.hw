@@ -1,0 +1,5 @@
+test "vouchers are described" {
+  assert orders.describe(orders.Payment.Voucher("ab1")) == "voucher AB1"
+  assert orders.describe(orders.Payment.Split(100, orders.Payment.Voucher("x"))) == "1.00 cash, then voucher X"
+  assert orders.describe(orders.Payment.Cash) == "cash"
+}

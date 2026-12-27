@@ -1,0 +1,13 @@
+{
+  "type": 4,
+  "size": "small",
+  "program": "examples/shop",
+  "checks": [{"exists": "orders.Line.quantity"}, {"absent": "orders.Line.qty"}],
+  "solution": [
+    {"file": "orders.hw", "old": "  qty: Int,", "new": "  quantity: Int,"},
+    {"file": "orders.hw", "old": "line.qty", "new": "line.quantity"},
+    {"file": "orders.hw", "old": "lines[0].qty", "new": "lines[0].quantity"},
+    {"file": "orders.hw", "old": "qty: 2", "new": "quantity: 2"},
+    {"file": "orders.hw", "old": "qty: 1", "new": "quantity: 1"}
+  ]
+}

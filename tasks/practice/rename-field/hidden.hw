@@ -1,0 +1,6 @@
+test "quantity is used" {
+  var o = orders.sample()
+  o.coupon = None
+  o.lines = [orders.Line { item: "x", quantity: 3, price: 7 }]
+  assert orders.total(o) == 21
+}

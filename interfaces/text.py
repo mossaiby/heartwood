@@ -15,6 +15,7 @@ NAME = {**STR, "description": "module.name, or module.Type.member"}
 
 class Text(Interface):
     name = "T"
+    writes = frozenset({"replace", "write", "delete"})
     guide = """The program is a set of files, one per module: `orders.hw` holds module `orders`.
 Every change is checked at once, and the reply lists all current errors. Files may contain errors
 while you work, but the finished program must have none.
@@ -54,6 +55,7 @@ set `all`. The list is applied in order, and only if every edit fits."""
 
     def sync(self) -> None:
         """Read changed files and check."""
+        self.lines_parsed += sum(t.count("\n") for m, t in self.text.items() if self.read_from.get(m) != t)
         with self.timed("parse"):
             p, diags = load_text(self.text, self.program, self.read_from)
         if p:
@@ -123,6 +125,7 @@ set `all`. The list is applied in order, and only if every edit fits."""
 
 class TextPlus(Text):
     name = "T+"
+    writes = Text.writes | {"rename", "move", "param_add", "param_remove"}
     guide = Text.guide + """
 `list`, `sig`, `show`, `callers` and `uses` understand the program: prefer them to reading whole
 files. Name things as module.name (`orders.total`) or module.Type.member (`orders.Order.id`).

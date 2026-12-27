@@ -122,6 +122,7 @@ def _headless(d):
 
 class Graph(GraphBase):
     name = "G"
+    writes = frozenset({"edit"})
     guide = """The program is a graph of definitions, not files. Each definition has an ID and a
 revision (`d14@r3`), and each statement has a handle (`s2`), shown on the left by `show`.
 Name things as module.name (`orders.total`), module.Type.member (`orders.Order.id`), or by ID.
@@ -229,6 +230,7 @@ reply lists. Names in new code are looked up after the whole script is applied."
     # -- edits
     @tool("Change the program with an edit script. Applied completely or not at all.", script=STR)
     def t_edit(self, script: str) -> str:
+        self.lines_parsed += script.count("\n") + 1
         ops = self.read_script(script)
         return self.apply(lambda c: self.run(c, ops))
 

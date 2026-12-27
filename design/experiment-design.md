@@ -1,6 +1,6 @@
 # Experiment design: does a program graph beat text for coding agents?
 
-*Draft 3, 2026-12-27. Steps 1 (the core) and 2 (the interfaces) are built; the rest is not. Numbers marked (tune) are starting guesses to be settled by the pilot.*
+*Draft 4, 2026-12-27. Steps 1 to 3 (the core, the interfaces and the harness) are built; no real agent has been run. Numbers marked (tune) are starting guesses to be settled by the pilot.*
 
 ## 1. Question and hypotheses
 
@@ -216,6 +216,18 @@ Type 6 is the most informative. No single tool does it, so T+ has no shortcut.
 
 **Analysis:** compare interfaces on the same task, with 95% intervals from resampling whole tasks. Repeats of one task are not independent evidence.
 
+### Settled while building the harness
+
+- **A run ends** when the agent replies without a tool call, after 40 replies, or after 100,000 output tokens (tune). What it has achieved by then is scored, however it ended.
+- **Breakdowns do not count.** If the provider fails, or our own code has a bug, the run is set aside with the reason and repeated later. It is never recorded as a failure of the agent.
+- **Versions are not mixed.** An experiment stores fingerprints of its plan, code and tasks, and refuses to continue if any of them changed.
+- **Every log can be replayed** without the model. Tool results, final program and score must come out the same, which shows that the log is complete.
+- **A task is checked before use:** the untouched program must fail, the reference solution must pass, and it must work through all four interfaces.
+- **A budget** can be set. No new run starts once it is spent.
+- **Instructions have a price.** The tool descriptions and manual of T+ are longer than those of T and G, and are paid for in every reply. On small tasks this can outweigh the work itself, so results must also be looked at by program size, and with instruction tokens separated.
+- **Parsing time** is reported as measured, and as estimated for a fast parser.
+- **"Clearly beats"** in section 8 means: at least 20% cheaper per solved task, an interval that excludes zero, and success at most 5 points lower. **"Close"** means a difference below 20% either way.
+
 ## 8. Decision rule, fixed in advance
 
 On task types 3 to 6 combined:
@@ -226,6 +238,8 @@ On task types 3 to 6 combined:
 | G is close to T+, and both clearly beat T | Build semantic tools for an existing language |
 | Neither G nor T+ clearly beats T | Stop, or rethink the idea |
 | Anything else | Inconclusive; add tasks before deciding |
+
+The rule gives no answer unless every planned run is finished and at least 20 tasks of types 3 to 6 were used. A pilot therefore cannot decide anything, however good it looks.
 
 Thirty tasks may be too few to pin down a 5-point difference in success. The pilot will show how much results vary, and we set the final task count from that, before the main run.
 
@@ -247,7 +261,7 @@ Python 3.11, standard library only for the core.
 |---|---|---|
 | 1. Core (done) | Graph, parser, printer, checker, interpreter | Round-trip property test and checker tests pass |
 | 2. Interfaces (done) | T, T+, J and G over the core | One scripted fix works through all four |
-| 3. Harness | Agent loop, logging, scoring, replay | A scripted fake agent completes a run and its log replays exactly |
+| 3. Harness (done) | Agent loop, logging, scoring, replay | A scripted fake agent completes a run and its log replays exactly |
 | 4. Pilot | 6 tasks × 4 interfaces × 3 repeats = 72 runs, one model | Variation and cost per run are known |
 | 5. Main run | Full task set | The decision rule gives an answer |
 
@@ -257,7 +271,7 @@ Steps 1 to 3 need no model calls. The pilot tells us what the main run would cos
 heartwood/         graph, parser, printer, checker, interpreter, store
 interfaces/ text (T and T+), json_tree (J), graph_edits (G), language guide
 harness/    agent loop, logging, scoring, analysis
-tasks/      programs, task texts, hidden tests, reference solutions
+tasks/      practice tasks; later the frozen tasks, with hidden tests and reference solutions
 ```
 
 ## 11. Later, only if G wins

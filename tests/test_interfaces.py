@@ -11,6 +11,7 @@ sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parent.parent)]
 from gen import Gen
 from heartwood import canon, check, load_text, to_text
 from heartwood.graph import to_json
+from heartwood.parser import resolve
 from heartwood.query import statements
 from interfaces import INTERFACES, SAMPLE, Graph, JsonTree, Text, TextPlus, language_guide, manual
 from interfaces.json_tree import Reader, Writer
@@ -399,11 +400,10 @@ class Random_(unittest.TestCase):
     def json_round_trip(self, part):
         for seed in range(part, 200, PARTS):
             p = Gen(seed, messy=seed // PARTS % 2 == 0).program()
+            q, _ = load_text(to_text(p))
             for d in p.defs.values():
                 tree = json.loads(json.dumps(Writer(p, d.module).definition(d)))
-                q, _ = load_text(to_text(p))
                 new = Reader(d.module).definition(tree)
-                from heartwood.parser import resolve
                 resolve(q, d.module, new)
                 self.assertEqual(canon(q, new), canon(p, d), (seed, d.name))
                 break_ = Random(seed)

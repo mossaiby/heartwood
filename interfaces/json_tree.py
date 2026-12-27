@@ -395,6 +395,7 @@ class Reader:
 
 class JsonTree(GraphBase):
     name = "J"
+    writes = frozenset({"put"})
     guide = """The program is a graph of definitions, read and written as JSON trees. Name things as
 module.name (`orders.total`), module.Type.member (`orders.Order.id`), or by ID (`d14`).
 `put` creates definitions, or replaces existing ones completely; `base` is then the revision you

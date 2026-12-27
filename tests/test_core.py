@@ -323,8 +323,8 @@ class Incremental(unittest.TestCase):
         self.assertEqual(check(q), [])
         self.assertTrue(all(r.ok for r in run_tests(q)))
 
-    def test_random_edits_agree_with_a_full_check(self):
-        for seed in range(60):
+    def random_edits_agree_with_a_full_check(self, part):
+        for seed in range(part, 60, PARTS):
             files = to_text(Gen(seed).program())
             cache = CheckCache()
             p = load(files)
@@ -525,6 +525,8 @@ class Storage(unittest.TestCase):
 
 for _i in range(PARTS):  # separate tests, so that run.py can run them at the same time
     setattr(RoundTrip, f"test_random_programs_{_i}", lambda self, i=_i: self.random_programs(i))
+    setattr(Incremental, f"test_random_edits_agree_with_a_full_check_{_i}",
+            lambda self, i=_i: self.random_edits_agree_with_a_full_check(i))
     setattr(Running, f"test_checked_programs_never_crash_{_i}", lambda self, i=_i: self.checked_programs_never_crash(i))
 
 

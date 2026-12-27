@@ -1,0 +1,1 @@
+Add a function `biggest` to the module `report`. It takes a list of orders, `all`, and returns the order with the highest total (after discounts) as an Option. If several orders share the highest total, it returns the first of them. For an empty list it returns `None`.

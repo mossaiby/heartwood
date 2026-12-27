@@ -1,0 +1,11 @@
+test "money shows the currency" {
+  assert orders.money(1250, "EUR") == "12.50 EUR"
+  assert orders.money(5, "USD") == "0.05 USD"
+  assert orders.describe(orders.Payment.Split(500, orders.Payment.Cash)) == "5.00 EUR cash, then cash"
+}
+
+test "reports" {
+  assert report.line(orders.sample()) == "7;Ada;18.45 EUR"
+  report.save("x", [orders.sample(), orders.sample()])
+  assert report.load_total("x") == Some(3690)
+}

@@ -1,0 +1,9 @@
+{
+  "type": 1,
+  "size": "small",
+  "program": "examples/shop",
+  "checks": [{"signature": "report.biggest", "is": "fn biggest(all: List<orders.Order>) -> Option<orders.Order>"}],
+  "solution": [
+    {"file": "report.hw", "old": "test \"a report can", "new": "fn biggest(all: List<orders.Order>) -> Option<orders.Order> {\n  var best: Option<orders.Order> = None\n  for order in all {\n    match best {\n      None => { best = Some(order) }\n      Some(old) => {\n        if orders.total(order) > orders.total(old) {\n          best = Some(order)\n        }\n      }\n    }\n  }\n  return best\n}\n\ntest \"a report can"}
+  ]
+}

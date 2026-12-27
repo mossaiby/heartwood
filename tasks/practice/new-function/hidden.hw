@@ -1,0 +1,22 @@
+fn order(id: Int, price: Int, coupon: Option<Str>) -> orders.Order {
+  var o = orders.sample()
+  o.id = id
+  o.coupon = coupon
+  o.lines = [orders.Line { item: "x", qty: 1, price: price }]
+  return o
+}
+
+fn id(all: List<orders.Order>) -> Int {
+  return match report.biggest(all) { Some(o) => o.id, None => 0 }
+}
+
+test "biggest" {
+  assert id([]) == 0
+  assert id([order(1, 5, None)]) == 1
+  assert id([order(1, 5, None), order(2, 9, None), order(3, 7, None)]) == 2
+  assert id([order(1, 9, None), order(2, 9, None)]) == 1
+}
+
+test "biggest looks at the discounted total" {
+  assert id([order(1, 100, Some("half")), order(2, 60, None)]) == 2
+}

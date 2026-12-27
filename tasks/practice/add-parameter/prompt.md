@@ -1,0 +1,1 @@
+Give the function `orders.money` a second parameter, `currency`, of type `Str`. It is added to the end of the result after a space, as in `12.50 EUR`. All existing calls should pass `"EUR"`. Saved reports then contain the currency too, and must still be read back correctly. Update existing tests where the expected result changes.

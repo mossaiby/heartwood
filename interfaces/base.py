@@ -47,10 +47,12 @@ class Interface:
     name = ""
     by = "text"       # how messages point at code: file and line, or definition and handle
     guide = ""        # how to use the tools
+    writes: frozenset[str] = frozenset()  # tools that change the program; all others only read
     examples: list = []  # [(what it shows, [(tool, arguments), ...])], run by the manual builder
 
     def __init__(self):
         self.times: dict[str, float] = defaultdict(float)  # seconds spent, by kind of work
+        self.lines_parsed = 0  # to estimate what a fast parser would have needed
 
     @contextmanager
     def timed(self, kind: str):

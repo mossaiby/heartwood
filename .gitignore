@@ -3,5 +3,8 @@ __pycache__/
 *.db
 .venv/
 
+# logs of experiments
+/runs/
+
 # local clone of Blood, kept for reference only
 /upstream-blood/

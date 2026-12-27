@@ -8,8 +8,8 @@ printed when a person wants to read the code.
 
 The name is the solid core of a tree. The meaning of a program is its heartwood, and text is the bark.
 
-> **Status: early research.** The language and the four interfaces below work and are tested. No agent
-> has been measured yet, so nothing here shows that the idea is better than text. Finding that out is
+> **Status: early research.** The language, the four interfaces below and the harness that will compare
+> them work and are tested, but only with fake agents. No real agent has been measured yet, so nothing here shows that the idea is better than text. Finding that out is
 > the point.
 
 ## The question
@@ -59,6 +59,16 @@ python -m heartwood test examples/shop    # check a program and run its tests
 python tests/run.py                       # run the project's own tests
 ```
 
+To try the harness with a fake model that knows the solutions (its numbers mean nothing):
+
+```sh
+python -m harness tasks tasks/practice    # check that the practice tasks are sound
+python -m harness run runs/demo --tasks tasks/practice --model harness.fake:reference --repeats 2 \
+  --prices '{"input": 1, "cache_read": 1, "cache_write": 1, "output": 1}'
+python -m harness replay runs/demo        # repeat every run from its log and compare
+python -m harness report runs/demo        # tables, comparisons and the decision
+```
+
 To see the manual an agent gets for an interface, including worked examples:
 
 ```sh
@@ -71,12 +81,14 @@ python -c "from interfaces import *; print(manual(Graph))"
 |---|---|
 | [`heartwood/`](heartwood/) | The graph, parser, printer, checker, interpreter and storage |
 | [`interfaces/`](interfaces/) | The four interfaces, and the [language guide](interfaces/language.md) |
+| [`harness/`](harness/) | Runs agents on tasks, logs and replays every step, and works out the result |
+| [`tasks/`](tasks/) | Practice tasks for tuning; the tasks of the experiment do not exist yet |
 | [`examples/`](examples/) | A sample program |
 | [`tests/`](tests/) | Tests, many of them over random programs |
 | [`design/`](design/) | The design of the experiment |
 | [`research/`](research/) | Notes on Blood, which inspired this project |
 
-Next come the harness that runs agents, a small pilot, and then the experiment itself.
+Next come a small pilot with a real model, and then the experiment itself.
 
 ## Related work
 

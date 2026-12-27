@@ -1,0 +1,7 @@
+test "pages round up" {
+  assert orders.page_count(0, 25) == 0
+  assert orders.page_count(1, 25) == 1
+  assert orders.page_count(25, 25) == 1
+  assert orders.page_count(26, 25) == 2
+  assert orders.page_count(7, 2) == 4
+}

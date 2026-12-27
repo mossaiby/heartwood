@@ -1,0 +1,19 @@
+fn order(price: Int, coupon: Option<Str>) -> orders.Order {
+  var o = orders.sample()
+  o.coupon = coupon
+  o.lines = [orders.Line { item: "x", qty: 1, price: price }]
+  return o
+}
+
+test "fee" {
+  assert orders.fee(order(0, None)) == 0
+  assert orders.fee(order(1, None)) == 150
+  assert orders.fee(order(999, None)) == 150
+  assert orders.fee(order(1000, None)) == 0
+}
+
+test "total includes the fee without discount" {
+  assert orders.total(order(100, None)) == 250
+  assert orders.total(order(100, Some("half"))) == 200
+  assert orders.total(order(1200, Some("half"))) == 600
+}

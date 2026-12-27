@@ -1,0 +1,15 @@
+{
+  "type": 2,
+  "size": "small",
+  "program": "examples/shop",
+  "checks": [
+    {"exists": "orders.SMALL_ORDER_LIMIT"},
+    {"exists": "orders.SMALL_ORDER_FEE"},
+    {"signature": "orders.fee", "is": "fn fee(order: Order) -> Int"}
+  ],
+  "solution": [
+    {"file": "orders.hw", "old": "enum Payment", "new": "const SMALL_ORDER_LIMIT: Int = 1000\n\nconst SMALL_ORDER_FEE: Int = 150\n\nenum Payment"},
+    {"file": "orders.hw", "old": "fn total(order: Order) -> Int {\n  let sum = subtotal(order)\n  return sum - sum * discount(order.coupon) / 100\n}", "new": "fn fee(order: Order) -> Int {\n  let sum = subtotal(order)\n  return if sum > 0 && sum < SMALL_ORDER_LIMIT { SMALL_ORDER_FEE } else { 0 }\n}\n\nfn total(order: Order) -> Int {\n  let sum = subtotal(order)\n  return sum - sum * discount(order.coupon) / 100 + fee(order)\n}"},
+    {"file": "orders.hw", "old": "assert total(order) == 50", "new": "assert total(order) == 200"}
+  ]
+}

@@ -1,0 +1,1 @@
+Orders can now be paid by voucher. Add a case `Voucher` to the enum `orders.Payment`, holding the voucher code as a `Str`. `orders.describe` should show it as `voucher ` followed by the code in upper case.

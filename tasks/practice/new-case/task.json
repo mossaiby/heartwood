@@ -1,0 +1,10 @@
+{
+  "type": 6,
+  "size": "small",
+  "program": "examples/shop",
+  "checks": [{"exists": "orders.Payment.Voucher"}],
+  "solution": [
+    {"file": "orders.hw", "old": "  Split(Int, Payment),\n", "new": "  Split(Int, Payment),\n  Voucher(Str),\n"},
+    {"file": "orders.hw", "old": "    Cash => { return \"cash\" }\n", "new": "    Cash => { return \"cash\" }\n    Voucher(code) => { return \"voucher \" + upper(code) }\n"}
+  ]
+}
