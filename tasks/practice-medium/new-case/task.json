@@ -1,0 +1,42 @@
+{
+  "type": 6,
+  "size": "medium",
+  "program": "examples/depot",
+  "checks": [
+    {
+      "exists": "orders.Status.Returned"
+    }
+  ],
+  "solution": [
+    {
+      "file": "orders.hw",
+      "old": "  // with the reason\n  Cancelled(Str),\n",
+      "new": "  // with the reason\n  Cancelled(Str),\n  // with the day\n  Returned(Int),\n"
+    },
+    {
+      "file": "orders.hw",
+      "old": "    Cancelled(reason) => \"cancelled: \" + reason\n",
+      "new": "    Cancelled(reason) => \"cancelled: \" + reason\n    Returned(day) => \"returned on \" + dates.show(day)\n"
+    },
+    {
+      "file": "orders.hw",
+      "old": "    Cancelled(_) => false\n",
+      "new": "    Cancelled(_) => false\n    Returned(_) => false\n"
+    },
+    {
+      "file": "reports.hw",
+      "old": "    Cancelled(_) => false\n",
+      "new": "    Cancelled(_) => false\n    Returned(_) => false\n"
+    },
+    {
+      "file": "archive.hw",
+      "old": "    Cancelled(reason) => \"C\" + reason\n",
+      "new": "    Cancelled(reason) => \"C\" + reason\n    Returned(day) => \"B\" + dates.show(day)\n"
+    },
+    {
+      "file": "archive.hw",
+      "old": "    \"C\" => Some(orders.Status.Cancelled(rest))\n",
+      "new": "    \"C\" => Some(orders.Status.Cancelled(rest))\n    \"B\" => match dates.parse(rest) { Some(day) => Some(orders.Status.Returned(day)), None => None }\n"
+    }
+  ]
+}

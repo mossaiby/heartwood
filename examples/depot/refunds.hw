@@ -1,0 +1,107 @@
+// Goods that come back.
+enum Reason {
+  Wrong,
+  Broken,
+  // the customer changed their mind
+  Unwanted,
+}
+
+record Return {
+  order: Int,
+  code: Str,
+  qty: Int,
+  reason: Reason,
+  day: Int,
+}
+
+const RETURN_DAYS: Int = 30
+
+const HANDLING_PERCENT: Int = 10
+
+fn reason_name(reason: Reason) -> Str {
+  return match reason {
+    Wrong => "wrong item"
+    Broken => "broken"
+    Unwanted => "not wanted"
+  }
+}
+
+fn ordered(order: orders.Order, code: Str) -> Int
+  doc "How many units of an item were ordered."
+{
+  var sum = 0
+  for line in order.lines {
+    if line.code == code {
+      sum = sum + line.qty
+    }
+  }
+  return sum
+}
+
+fn is_accepted(back: Return, order: orders.Order) -> Bool {
+  if back.qty > ordered(order, back.code) {
+    return false
+  }
+  return match back.reason {
+    Unwanted => back.day <= order.day + RETURN_DAYS
+    _ => true
+  }
+}
+
+fn amount(back: Return, order: orders.Order, customer: customers.Customer, catalogue: List<items.Item>) -> Int
+  doc "The refund in cents, without tax. Unwanted goods cost a handling fee."
+{
+  if !is_accepted(back, order) {
+    return 0
+  }
+  let line = orders.Line { code: back.code, qty: back.qty }
+  let paid = prices.less(orders.line_total(line, catalogue), prices.tier_percent(customer.tier))
+  return match back.reason {
+    Unwanted => prices.less(paid, HANDLING_PERCENT)
+    _ => paid
+  }
+}
+
+fn to_move(back: Return) -> stock.Move
+  doc "Broken goods do not go back on the shelf."
+{
+  let cause = match back.reason {
+    Broken => stock.Cause.Damaged
+    _ => stock.Cause.Returned
+  }
+  // a broken item left the stock when it was picked, so nothing changes now
+  let qty = if back.reason == Reason.Broken { 0 } else { back.qty }
+  return stock.Move { code: back.code, qty: qty, cause: cause, day: back.day }
+}
+
+fn letter(back: Return, order: orders.Order, customer: customers.Customer, catalogue: List<items.Item>) -> Str {
+  let head = "Dear " + customer.name + ", "
+  if !is_accepted(back, order) {
+    return head + "we cannot accept this return."
+  }
+  return head + "we refund " + fmt.money(amount(back, order, customer, catalogue)) + " for " + str(back.qty) + " x " + items.name_of(catalogue, back.code) + " (" + reason_name(back.reason) + ")."
+}
+
+test "accepting returns" {
+  var back = samples.back()
+  assert is_accepted(back, samples.order())
+  back.day = 9532
+  assert !is_accepted(back, samples.order())
+  back.reason = Reason.Wrong
+  assert is_accepted(back, samples.order())
+  back.qty = 3
+  assert !is_accepted(back, samples.order())
+}
+
+test "refunds" {
+  var back = samples.back()
+  assert amount(back, samples.order(), samples.people()[2], samples.catalogue()) == 1058
+  back.reason = Reason.Broken
+  assert amount(back, samples.order(), samples.people()[2], samples.catalogue()) == 1175
+  assert to_move(back).qty == 0
+}
+
+test "letters" {
+  let words = letter(samples.back(), samples.order(), samples.people()[2], samples.catalogue())
+  assert words == "Dear Cleo, we refund 10.58 for 1 x hammer (not wanted)."
+}

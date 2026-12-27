@@ -1,0 +1,16 @@
+test "early payment" {
+  let invoice = samples.invoice()
+  assert invoices.early_discount(invoice) == 0
+  assert invoices.early_discount(invoices.pay(invoice, 9508)) == 79
+  assert invoices.early_discount(invoices.pay(invoice, 9509)) == 0
+  assert invoices.total(invoices.pay(invoice, 9508)) == 5762
+  assert invoices.total(invoice) == 5841
+}
+
+test "printed discount" {
+  let customer = samples.people()[2]
+  let early = split(invoices.text(invoices.pay(samples.invoice(), 9502), customer), "\n")
+  assert early[7] == "Discount      -0.79"
+  assert early[8] == "Total         57.62"
+  assert !contains(invoices.text(samples.invoice(), customer), "Discount")
+}

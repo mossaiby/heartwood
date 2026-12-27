@@ -1,0 +1,137 @@
+// Packing and sending.
+enum Carrier {
+  Post,
+  Courier,
+  Air,
+}
+
+record Parcel {
+  order: Int,
+  // grams, with packaging
+  weight: Int,
+  carrier: Carrier,
+}
+
+const BOX_WEIGHT: Int = 250
+
+const MAX_WEIGHT: Int = 20000
+
+fn carrier_name(carrier: Carrier) -> Str {
+  return match carrier {
+    Post => "Post"
+    Courier => "Courier"
+    Air => "Air freight"
+  }
+}
+
+fn days_needed(carrier: Carrier) -> Int
+  doc "Working days until delivery."
+{
+  return match carrier {
+    Post => 3
+    Courier => 1
+    Air => 5
+  }
+}
+
+fn has_hazard(order: orders.Order, catalogue: List<items.Item>) -> Bool {
+  for line in order.lines {
+    match items.by_code(catalogue, line.code) {
+      None => {
+      }
+      Some(item) => {
+        if items.is_hazardous(item) {
+          return true
+        }
+      }
+    }
+  }
+  return false
+}
+
+fn choose_carrier(order: orders.Order, customer: customers.Customer, catalogue: List<items.Item>) -> Carrier {
+  if !customers.is_in_eu(customer.address.country) && !has_hazard(order, catalogue) {
+    return Carrier.Air
+  }
+  return if customer.tier == customers.Tier.Gold { Carrier.Courier } else { Carrier.Post }
+}
+
+fn box_count(weight: Int) -> Int
+  doc "Boxes needed for goods of this weight."
+{
+  let room = MAX_WEIGHT - BOX_WEIGHT
+  return max(1, (weight + room - 1) / room)
+}
+
+fn pack(order: orders.Order, customer: customers.Customer, catalogue: List<items.Item>) -> List<Parcel>
+  doc "Spread an order over as few boxes as possible."
+{
+  let goods = orders.weight(order, catalogue)
+  let carrier = choose_carrier(order, customer, catalogue)
+  var left = goods
+  var out: List<Parcel> = []
+  for _i in range(0, box_count(goods)) {
+    let part = min(left, MAX_WEIGHT - BOX_WEIGHT)
+    out = push(out, Parcel { order: order.id, weight: part + BOX_WEIGHT, carrier: carrier })
+    left = left - part
+  }
+  return out
+}
+
+fn cost(parcel: Parcel) -> Int
+  doc "What we pay the carrier, in cents."
+{
+  let kilos = (parcel.weight + 999) / 1000
+  return match parcel.carrier {
+    Post => 390 + kilos * 50
+    Courier => 890 + kilos * 80
+    Air => 1900 + kilos * 450
+  }
+}
+
+fn total_cost(all: List<Parcel>) -> Int {
+  var sum = 0
+  for parcel in all {
+    sum = sum + cost(parcel)
+  }
+  return sum
+}
+
+fn arrival(sent: Int, carrier: Carrier) -> Int {
+  return dates.add_workdays(sent, days_needed(carrier))
+}
+
+fn sticker(parcel: Parcel, customer: customers.Customer) -> Str
+  doc "The text on the box."
+{
+  let head = carrier_name(parcel.carrier) + " " + str(parcel.weight) + " g"
+  return join(concat([head], customers.address_lines(customer)), "\n")
+}
+
+test "packing" {
+  let all = pack(samples.order(), samples.people()[2], samples.catalogue())
+  assert all == [Parcel { order: 1, weight: 2050, carrier: Carrier.Courier }]
+  assert box_count(0) == 1
+  assert box_count(19750) == 1
+  assert box_count(19751) == 2
+}
+
+test "carriers" {
+  var customer = samples.people()[0]
+  assert choose_carrier(samples.order(), customer, samples.catalogue()) == Carrier.Post
+  customer.address.country = "CH"
+  assert choose_carrier(samples.order(), customer, samples.catalogue()) == Carrier.Air
+  let paint = orders.add_line(samples.order(), "C-300", 1)
+  assert choose_carrier(paint, customer, samples.catalogue()) == Carrier.Post
+}
+
+test "cost and arrival" {
+  assert cost(Parcel { order: 1, weight: 2050, carrier: Carrier.Courier }) == 1130
+  assert arrival(9500, Carrier.Courier) == 9501
+  assert arrival(9500, Carrier.Post) == 9503
+}
+
+test "sticker" {
+  let parcel = Parcel { order: 1, weight: 500, carrier: Carrier.Post }
+  assert sticker(parcel, samples.people()[0]) == "Post 500 g\nAda\nHill 1\nBonn"
+}

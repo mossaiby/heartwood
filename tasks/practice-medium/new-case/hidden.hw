@@ -1,0 +1,20 @@
+fn returned() -> orders.Order {
+  var order = samples.order()
+  order.status = orders.Status.Returned(9501)
+  return order
+}
+
+test "returned orders" {
+  assert orders.status_name(returned().status) == "returned on 2026-01-05"
+  assert !orders.is_active(returned().status)
+  assert orders.cancel(returned(), "x") == returned()
+  assert reports.overview([returned()], samples.people(), samples.catalogue()) == "0 orders, 0 units, 0.00"
+}
+
+test "returned orders are saved and read" {
+  assert archive.status_code(returned().status) == "B2026-01-05"
+  archive.save("f", [returned(), samples.order()])
+  assert archive.load("f") == [returned(), samples.order()]
+  assert archive.read_status("B") == None
+  assert archive.read_status("Bsoon") == None
+}

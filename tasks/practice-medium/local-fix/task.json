@@ -1,0 +1,19 @@
+{
+  "type": 3,
+  "size": "medium",
+  "program": "examples/depot",
+  "start": [
+    {
+      "file": "invoices.hw",
+      "old": "    Paid(_) => false\n    _ => true\n",
+      "new": "    Unpaid => true\n    _ => false\n"
+    }
+  ],
+  "solution": [
+    {
+      "file": "invoices.hw",
+      "old": "    Unpaid => true\n    _ => false\n",
+      "new": "    Paid(_) => false\n    _ => true\n"
+    }
+  ]
+}

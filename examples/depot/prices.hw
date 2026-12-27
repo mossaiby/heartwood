@@ -1,0 +1,97 @@
+// Discounts and tax.
+record Break {
+  // smallest quantity that gets the discount
+  from: Int,
+  percent: Int,
+}
+
+const FULL_TAX: Int = 19
+
+const BOOK_TAX: Int = 7
+
+fn breaks(category: items.Category) -> List<Break>
+  doc "Quantity discounts, smallest quantity first."
+{
+  return match category {
+    Tool => [Break { from: 10, percent: 5 }]
+    Part => [Break { from: 50, percent: 5 }, Break { from: 200, percent: 12 }]
+    Paint => [Break { from: 20, percent: 8 }]
+    Book => []
+  }
+}
+
+fn quantity_percent(category: items.Category, qty: Int) -> Int {
+  var percent = 0
+  for step in breaks(category) {
+    if qty >= step.from {
+      percent = step.percent
+    }
+  }
+  return percent
+}
+
+fn tier_percent(tier: customers.Tier) -> Int {
+  return match tier {
+    Basic => 0
+    Silver => 3
+    Gold => 6
+  }
+}
+
+fn less(cents: Int, percent: Int) -> Int
+  doc "Take off a discount. Fractions of a cent are dropped from the discount."
+{
+  return cents - cents * percent / 100
+}
+
+fn line_price(item: items.Item, qty: Int) -> Int
+  doc "Price of some units of an item, with the quantity discount."
+{
+  return less(item.price * qty, quantity_percent(item.category, qty))
+}
+
+fn tax_percent(category: items.Category) -> Int {
+  return match category {
+    Book => BOOK_TAX
+    _ => FULL_TAX
+  }
+}
+
+fn tax_on(cents: Int, percent: Int) -> Int
+  doc "Tax on a net amount, rounded to the nearest cent."
+{
+  return (cents * percent + 50) / 100
+}
+
+fn owes_tax(customer: customers.Customer) -> Bool
+  doc "Customers outside the EU do not pay our tax."
+{
+  return customers.is_in_eu(customer.address.country)
+}
+
+fn describe_breaks(category: items.Category) -> Str {
+  var parts: List<Str> = []
+  for step in breaks(category) {
+    parts = push(parts, str(step.from) + "+: " + str(step.percent) + "%")
+  }
+  return if len(parts) == 0 { "no discount" } else { join(parts, ", ") }
+}
+
+test "quantity discounts" {
+  assert quantity_percent(items.Category.Part, 49) == 0
+  assert quantity_percent(items.Category.Part, 50) == 5
+  assert quantity_percent(items.Category.Part, 500) == 12
+  assert line_price(samples.catalogue()[0], 10) == 11875
+}
+
+test "tax" {
+  assert tax_percent(items.Category.Book) == 7
+  assert tax_on(1000, 19) == 190
+  assert tax_on(5, 19) == 1
+  assert owes_tax(samples.people()[1])
+}
+
+test "discounts as text" {
+  assert describe_breaks(items.Category.Part) == "50+: 5%, 200+: 12%"
+  assert describe_breaks(items.Category.Book) == "no discount"
+}

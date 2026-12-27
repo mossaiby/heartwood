@@ -1,0 +1,129 @@
+{
+  "type": 4,
+  "size": "medium",
+  "program": "examples/depot",
+  "checks": [
+    {
+      "exists": "orders.Line.quantity"
+    },
+    {
+      "absent": "orders.Line.qty"
+    },
+    {
+      "exists": "stock.Move.qty"
+    },
+    {
+      "exists": "refunds.Return.qty"
+    },
+    {
+      "exists": "purchases.Purchase.qty"
+    }
+  ],
+  "solution": [
+    {
+      "file": "app.hw",
+      "old": "  order.lines[0].qty = 100",
+      "new": "  order.lines[0].quantity = 100"
+    },
+    {
+      "file": "app.hw",
+      "old": "  order.lines = [orders.Line { code: \"T-100\", qty: 10 }]",
+      "new": "  order.lines = [orders.Line { code: \"T-100\", quantity: 10 }]"
+    },
+    {
+      "file": "archive.hw",
+      "old": "    cells = push(cells, line.code + \"*\" + str(line.qty))",
+      "new": "    cells = push(cells, line.code + \"*\" + str(line.quantity))"
+    },
+    {
+      "file": "archive.hw",
+      "old": "    Some(qty) => Some(orders.Line { code: parts[0], qty: qty })",
+      "new": "    Some(qty) => Some(orders.Line { code: parts[0], quantity: qty })"
+    },
+    {
+      "file": "orders.hw",
+      "old": "  qty: Int,",
+      "new": "  quantity: Int,"
+    },
+    {
+      "file": "orders.hw",
+      "old": "fn units(order: Order) -> Int {\n  var sum = 0\n  for line in order.lines {\n    sum = sum + line.qty",
+      "new": "fn units(order: Order) -> Int {\n  var sum = 0\n  for line in order.lines {\n    sum = sum + line.quantity"
+    },
+    {
+      "file": "orders.hw",
+      "old": "    Some(item) => prices.line_price(item, line.qty)",
+      "new": "    Some(item) => prices.line_price(item, line.quantity)"
+    },
+    {
+      "file": "orders.hw",
+      "old": "    sum = sum + line.qty * items.weight_of(catalogue, line.code)",
+      "new": "    sum = sum + line.quantity * items.weight_of(catalogue, line.code)"
+    },
+    {
+      "file": "orders.hw",
+      "old": "      out.lines[i].qty = order.lines[i].qty + qty",
+      "new": "      out.lines[i].quantity = order.lines[i].quantity + qty"
+    },
+    {
+      "file": "orders.hw",
+      "old": "  out.lines = push(order.lines, Line { code: code, qty: qty })",
+      "new": "  out.lines = push(order.lines, Line { code: code, quantity: qty })"
+    },
+    {
+      "file": "orders.hw",
+      "old": "    if line.qty < 1 {",
+      "new": "    if line.quantity < 1 {"
+    },
+    {
+      "file": "orders.hw",
+      "old": "    match stock.reserve(now_left, line.code, line.qty) {",
+      "new": "    match stock.reserve(now_left, line.code, line.quantity) {"
+    },
+    {
+      "file": "orders.hw",
+      "old": "  assert order.lines[0].qty == 3",
+      "new": "  assert order.lines[0].quantity == 3"
+    },
+    {
+      "file": "orders.hw",
+      "old": "  order.lines = [Line { code: \"X-1\", qty: 0 }]",
+      "new": "  order.lines = [Line { code: \"X-1\", quantity: 0 }]"
+    },
+    {
+      "file": "orders.hw",
+      "old": "  order.lines[1].qty = 1000",
+      "new": "  order.lines[1].quantity = 1000"
+    },
+    {
+      "file": "refunds.hw",
+      "old": "      sum = sum + line.qty",
+      "new": "      sum = sum + line.quantity"
+    },
+    {
+      "file": "refunds.hw",
+      "old": "  let line = orders.Line { code: back.code, qty: back.qty }",
+      "new": "  let line = orders.Line { code: back.code, quantity: back.qty }"
+    },
+    {
+      "file": "reports.hw",
+      "old": "          sum = sum + line.qty",
+      "new": "          sum = sum + line.quantity"
+    },
+    {
+      "file": "samples.hw",
+      "old": "    lines: [orders.Line { code: \"T-100\", qty: 2 }, orders.Line { code: \"P-200\", qty: 60 }],",
+      "new": "    lines: [orders.Line { code: \"T-100\", quantity: 2 }, orders.Line { code: \"P-200\", quantity: 60 }],"
+    },
+    {
+      "file": "samples.hw",
+      "old": "    lines: [orders.Line { code: \"T-100\", qty: 10 }],",
+      "new": "    lines: [orders.Line { code: \"T-100\", quantity: 10 }],"
+    },
+    {
+      "file": "samples.hw",
+      "old": "    lines: [orders.Line { code: \"B-400\", qty: 1 }],",
+      "new": "    lines: [orders.Line { code: \"B-400\", quantity: 1 }],"
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "type": 5,
+  "size": "medium",
+  "program": "examples/depot",
+  "checks": [
+    {
+      "signature": "dates.add_workdays",
+      "is": "fn add_workdays(start: Int, count: Int, holidays: List<Int>) -> Int"
+    }
+  ],
+  "solution": [
+    {
+      "file": "dates.hw",
+      "old": "fn add_workdays(start: Int, count: Int) -> Int",
+      "new": "fn add_workdays(start: Int, count: Int, holidays: List<Int>) -> Int"
+    },
+    {
+      "file": "dates.hw",
+      "old": "if !is_weekend(day) {",
+      "new": "if !is_weekend(day) && !contains(holidays, day) {"
+    },
+    {
+      "file": "dates.hw",
+      "old": "add_workdays(6, 1)",
+      "new": "add_workdays(6, 1, [])"
+    },
+    {
+      "file": "dates.hw",
+      "old": "add_workdays(2, 4)",
+      "new": "add_workdays(2, 4, [])"
+    },
+    {
+      "file": "orders.hw",
+      "old": "dates.add_workdays(order.day, 3)",
+      "new": "dates.add_workdays(order.day, 3, [])"
+    },
+    {
+      "file": "parcels.hw",
+      "old": "dates.add_workdays(sent, days_needed(carrier))",
+      "new": "dates.add_workdays(sent, days_needed(carrier), [])"
+    },
+    {
+      "file": "purchases.hw",
+      "old": "dates.add_workdays(today, supplier.days)",
+      "new": "dates.add_workdays(today, supplier.days, [])"
+    }
+  ]
+}

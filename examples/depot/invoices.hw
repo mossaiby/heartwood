@@ -1,0 +1,182 @@
+// Bills for orders that were sent.
+enum State {
+  Unpaid,
+  // with the day
+  Paid(Int),
+  // reminders sent so far
+  Overdue(Int),
+}
+
+record Invoice {
+  number: Int,
+  order: Int,
+  customer: Int,
+  net: Int,
+  tax: Int,
+  shipping: Int,
+  day: Int,
+  state: State,
+}
+
+const DAYS_TO_PAY: Int = 14
+
+const FREE_SHIPPING_FROM: Int = 10000
+
+const REMINDER_FEE: Int = 500
+
+fn shipping_for(net: Int, all: List<parcels.Parcel>) -> Int
+  doc "Large orders are sent free of charge."
+{
+  return if net >= FREE_SHIPPING_FROM { 0 } else { parcels.total_cost(all) }
+}
+
+fn tax_for(order: orders.Order, customer: customers.Customer, catalogue: List<items.Item>) -> Int
+  doc "Tax on every line, with the rate of its category."
+{
+  if !prices.owes_tax(customer) {
+    return 0
+  }
+  var sum = 0
+  for line in order.lines {
+    match items.by_code(catalogue, line.code) {
+      None => {
+      }
+      Some(item) => {
+        let cents = prices.less(orders.line_total(line, catalogue), prices.tier_percent(customer.tier))
+        sum = sum + prices.tax_on(cents, prices.tax_percent(item.category))
+      }
+    }
+  }
+  return sum
+}
+
+fn create(number: Int, order: orders.Order, customer: customers.Customer, catalogue: List<items.Item>, day: Int) -> Invoice {
+  let net = orders.net(order, customer, catalogue)
+  return Invoice {
+    number: number,
+    order: order.id,
+    customer: customer.id,
+    net: net,
+    tax: tax_for(order, customer, catalogue),
+    shipping: shipping_for(net, parcels.pack(order, customer, catalogue)),
+    day: day,
+    state: State.Unpaid,
+  }
+}
+
+fn fees(invoice: Invoice) -> Int
+  doc "Fees for reminders. The first reminder is free."
+{
+  return match invoice.state {
+    Unpaid => 0
+    Paid(_) => 0
+    Overdue(count) => max(0, count - 1) * REMINDER_FEE
+  }
+}
+
+fn total(invoice: Invoice) -> Int {
+  return invoice.net + invoice.tax + invoice.shipping + fees(invoice)
+}
+
+fn due_day(invoice: Invoice) -> Int {
+  return invoice.day + DAYS_TO_PAY
+}
+
+fn remind(invoice: Invoice, today: Int) -> Invoice
+  doc "Send one more reminder if the invoice is late."
+{
+  var out = invoice
+  if today > due_day(invoice) {
+    out.state = match invoice.state {
+      Unpaid => State.Overdue(1)
+      Overdue(count) => State.Overdue(count + 1)
+      Paid(day) => State.Paid(day)
+    }
+  }
+  return out
+}
+
+fn pay(invoice: Invoice, day: Int) -> Invoice {
+  var out = invoice
+  out.state = State.Paid(day)
+  return out
+}
+
+fn is_open(invoice: Invoice) -> Bool {
+  return match invoice.state {
+    Paid(_) => false
+    _ => true
+  }
+}
+
+fn open_amount(all: List<Invoice>, customer: Int) -> Int
+  doc "What a customer still has to pay."
+{
+  var sum = 0
+  for invoice in all {
+    if invoice.customer == customer && is_open(invoice) {
+      sum = sum + total(invoice)
+    }
+  }
+  return sum
+}
+
+fn has_credit(customer: customers.Customer, all: List<Invoice>, more: Int) -> Bool {
+  return open_amount(all, customer.id) + more <= customer.credit
+}
+
+fn state_name(state: State) -> Str {
+  return match state {
+    Unpaid => "unpaid"
+    Paid(day) => "paid on " + dates.show(day)
+    Overdue(count) => "overdue, " + fmt.plural(count, "reminder")
+  }
+}
+
+fn text(invoice: Invoice, customer: customers.Customer) -> Str
+  doc "The invoice as it is printed."
+{
+  var rows = customers.address_lines(customer)
+  rows = push(rows, "Invoice " + str(invoice.number) + ", " + dates.show(invoice.day))
+  rows = push(rows, "Goods    " + fmt.pad_left(fmt.money(invoice.net), 10))
+  rows = push(rows, "Tax      " + fmt.pad_left(fmt.money(invoice.tax), 10))
+  rows = push(rows, "Shipping " + fmt.pad_left(fmt.money(invoice.shipping), 10))
+  if fees(invoice) > 0 {
+    rows = push(rows, "Fees     " + fmt.pad_left(fmt.money(fees(invoice)), 10))
+  }
+  rows = push(rows, "Total    " + fmt.pad_left(fmt.money(total(invoice)), 10))
+  rows = push(rows, "Please pay by " + dates.show(due_day(invoice)))
+  return join(rows, "\n")
+}
+
+test "a new invoice" {
+  let invoice = samples.invoice()
+  assert invoice.net == 3958
+  assert invoice.tax == 753
+  assert invoice.shipping == 1130
+  assert total(invoice) == 5841
+  assert is_open(invoice)
+}
+
+test "reminders" {
+  var invoice = remind(samples.invoice(), 9515)
+  assert invoice.state == State.Unpaid
+  invoice = remind(remind(remind(invoice, 9516), 9520), 9530)
+  assert invoice.state == State.Overdue(3)
+  assert fees(invoice) == 1000
+  assert remind(pay(invoice, 9531), 9540).state == State.Paid(9531)
+}
+
+test "credit" {
+  let all = [samples.invoice(), pay(samples.invoice(), 9510)]
+  assert open_amount(all, 3) == 5841
+  assert has_credit(samples.people()[2], all, 1000)
+  assert !has_credit(samples.people()[2], all, 495000)
+}
+
+test "printed invoice" {
+  let rows = split(text(samples.invoice(), samples.people()[2]), "\n")
+  assert rows[3] == "Invoice 501, 2026-01-05"
+  assert rows[7] == "Total         58.41"
+  assert rows[8] == "Please pay by 2026-01-19"
+}

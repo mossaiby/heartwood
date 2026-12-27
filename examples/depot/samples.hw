@@ -1,0 +1,141 @@
+// Data for the tests.
+fn catalogue() -> List<items.Item> {
+  return [
+    items.Item {
+      code: "T-100",
+      name: "hammer",
+      category: items.Category.Tool,
+      unit: items.Measure.Piece,
+      price: 1250,
+      weight: 600,
+    },
+    items.Item {
+      code: "P-200",
+      name: "screw",
+      category: items.Category.Part,
+      unit: items.Measure.Piece,
+      price: 30,
+      weight: 10,
+    },
+    items.Item {
+      code: "C-300",
+      name: "varnish",
+      category: items.Category.Paint,
+      unit: items.Measure.Litre,
+      price: 900,
+      weight: 1100,
+    },
+    items.Item {
+      code: "B-400",
+      name: "handbook",
+      category: items.Category.Book,
+      unit: items.Measure.Piece,
+      price: 2000,
+      weight: 800,
+    },
+    items.Item {
+      code: "P-500",
+      name: "cable",
+      category: items.Category.Part,
+      unit: items.Measure.Metre,
+      price: 150,
+      weight: 90,
+    },
+  ]
+}
+
+fn moves() -> List<stock.Move> {
+  return [
+    stock.Move { code: "T-100", qty: 20, cause: stock.Cause.Received, day: 9500 },
+    stock.Move { code: "P-200", qty: 160, cause: stock.Cause.Received, day: 9500 },
+    stock.Move { code: "T-100", qty: 2, cause: stock.Cause.Picked, day: 9500 },
+    stock.Move { code: "P-200", qty: 60, cause: stock.Cause.Picked, day: 9501 },
+    stock.Move { code: "T-100", qty: 1, cause: stock.Cause.Damaged, day: 9501 },
+  ]
+}
+
+fn levels() -> List<stock.Level> {
+  return [
+    stock.Level { code: "T-100", on_hand: 17, reserved: 2, minimum: 5 },
+    stock.Level { code: "P-200", on_hand: 135, reserved: 0, minimum: 50 },
+    stock.Level { code: "C-300", on_hand: 12, reserved: 10, minimum: 10 },
+  ]
+}
+
+fn people() -> List<customers.Customer> {
+  return [
+    customers.Customer {
+      id: 1,
+      name: "Ada",
+      tier: customers.Tier.Basic,
+      address: address("Hill 1", "Bonn", "DE"),
+      credit: 50000,
+    },
+    customers.Customer {
+      id: 2,
+      name: "Ben",
+      tier: customers.Tier.Silver,
+      address: address("Quai 2", "Lyon", "FR"),
+      credit: 100000,
+    },
+    customers.Customer {
+      id: 3,
+      name: "Cleo",
+      tier: customers.Tier.Gold,
+      address: address("Ring 3", "Kiel", "DE"),
+      credit: 500000,
+    },
+  ]
+}
+
+fn address(street: Str, city: Str, country: Str) -> customers.Address {
+  return customers.Address { street: street, city: city, country: country }
+}
+
+fn order() -> orders.Order {
+  return orders.Order {
+    id: 1,
+    customer: 3,
+    day: 9501,
+    lines: [orders.Line { code: "T-100", qty: 2 }, orders.Line { code: "P-200", qty: 60 }],
+    status: orders.Status.Open,
+  }
+}
+
+fn all_orders() -> List<orders.Order> {
+  let second = orders.Order {
+    id: 2,
+    customer: 2,
+    day: 9502,
+    lines: [orders.Line { code: "T-100", qty: 10 }],
+    status: orders.Status.Sent("AB1"),
+  }
+  let third = orders.Order {
+    id: 3,
+    customer: 1,
+    day: 9502,
+    lines: [orders.Line { code: "B-400", qty: 1 }],
+    status: orders.Status.Cancelled("paid twice"),
+  }
+  return [order(), second, third]
+}
+
+fn invoice() -> invoices.Invoice {
+  return invoices.create(501, order(), people()[2], catalogue(), 9501)
+}
+
+fn back() -> refunds.Return {
+  return refunds.Return { order: 1, code: "T-100", qty: 1, reason: refunds.Reason.Unwanted, day: 9510 }
+}
+
+fn suppliers() -> List<purchases.Supplier> {
+  return [
+    purchases.Supplier {
+      name: "Steel",
+      codes: ["T-100", "P-200", "C-300"],
+      days: 5,
+      smallest: 10000,
+    },
+    purchases.Supplier { name: "Quick", codes: ["C-300", "B-400"], days: 2, smallest: 0 },
+  ]
+}

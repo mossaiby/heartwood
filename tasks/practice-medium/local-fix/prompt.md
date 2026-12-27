@@ -1,0 +1,1 @@
+Customers with old unpaid bills can still order far beyond their credit, as if they owed us nothing. They are also missing from the list of debts, although they have received reminders. Find the cause and fix it.

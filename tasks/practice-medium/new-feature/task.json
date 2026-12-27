@@ -1,0 +1,34 @@
+{
+  "type": 2,
+  "size": "medium",
+  "program": "examples/depot",
+  "checks": [
+    {
+      "exists": "invoices.EARLY_DAYS"
+    },
+    {
+      "exists": "invoices.EARLY_PERCENT"
+    },
+    {
+      "signature": "invoices.early_discount",
+      "is": "fn early_discount(invoice: Invoice) -> Int"
+    }
+  ],
+  "solution": [
+    {
+      "file": "invoices.hw",
+      "old": "const REMINDER_FEE: Int = 500\n",
+      "new": "const REMINDER_FEE: Int = 500\n\nconst EARLY_DAYS: Int = 7\n\nconst EARLY_PERCENT: Int = 2\n"
+    },
+    {
+      "file": "invoices.hw",
+      "old": "fn total(invoice: Invoice) -> Int {\n  return invoice.net + invoice.tax + invoice.shipping + fees(invoice)\n}",
+      "new": "fn early_discount(invoice: Invoice) -> Int {\n  return match invoice.state {\n    Paid(day) => if day <= invoice.day + EARLY_DAYS { invoice.net * EARLY_PERCENT / 100 } else { 0 }\n    _ => 0\n  }\n}\n\nfn total(invoice: Invoice) -> Int {\n  return invoice.net + invoice.tax + invoice.shipping + fees(invoice) - early_discount(invoice)\n}"
+    },
+    {
+      "file": "invoices.hw",
+      "old": "  rows = push(rows, \"Total    \"",
+      "new": "  if early_discount(invoice) > 0 {\n    rows = push(rows, \"Discount \" + fmt.pad_left(fmt.money(-early_discount(invoice)), 10))\n  }\n  rows = push(rows, \"Total    \""
+    }
+  ]
+}

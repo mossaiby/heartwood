@@ -1,0 +1,139 @@
+// Saving orders to files and reading them back.
+fn status_code(status: orders.Status) -> Str {
+  return match status {
+    Open => "O"
+    Ready => "R"
+    Sent(tracking) => "S" + tracking
+    Cancelled(reason) => "C" + reason
+  }
+}
+
+fn read_status(code: Str) -> Option<orders.Status> {
+  if code == "" {
+    return None
+  }
+  let rest = slice(code, 1, len(code))
+  return match slice(code, 0, 1) {
+    "O" => Some(orders.Status.Open)
+    "R" => Some(orders.Status.Ready)
+    "S" => Some(orders.Status.Sent(rest))
+    "C" => Some(orders.Status.Cancelled(rest))
+    _ => None
+  }
+}
+
+fn order_line(order: orders.Order) -> Str
+  doc "An order as one line: id, customer, date, status, then the goods as code*quantity."
+{
+  var cells = [str(order.id), str(order.customer), dates.show(order.day), status_code(order.status)]
+  for line in order.lines {
+    cells = push(cells, line.code + "*" + str(line.qty))
+  }
+  return fmt.row(cells)
+}
+
+fn read_goods(cell: Str) -> Option<orders.Line> {
+  let parts = split(cell, "*")
+  if len(parts) != 2 {
+    return None
+  }
+  return match parse_int(parts[1]) {
+    Some(qty) => Some(orders.Line { code: parts[0], qty: qty })
+    None => None
+  }
+}
+
+fn read_order(row: Str) -> Option<orders.Order> {
+  let cells = split(row, ";")
+  if len(cells) < 4 {
+    return None
+  }
+  var out = orders.Order { id: 0, customer: 0, day: 0, lines: [], status: orders.Status.Open }
+  match parse_int(cells[0]) {
+    None => {
+      return None
+    }
+    Some(id) => {
+      out.id = id
+    }
+  }
+  match parse_int(cells[1]) {
+    None => {
+      return None
+    }
+    Some(id) => {
+      out.customer = id
+    }
+  }
+  match dates.parse(cells[2]) {
+    None => {
+      return None
+    }
+    Some(day) => {
+      out.day = day
+    }
+  }
+  match read_status(cells[3]) {
+    None => {
+      return None
+    }
+    Some(status) => {
+      out.status = status
+    }
+  }
+  for cell in slice(cells, 4, len(cells)) {
+    match read_goods(cell) {
+      None => {
+        return None
+      }
+      Some(line) => {
+        out.lines = push(out.lines, line)
+      }
+    }
+  }
+  return Some(out)
+}
+
+fn save(path: Str, all: List<orders.Order>) uses { Fs } {
+  var rows: List<Str> = []
+  for order in all {
+    rows = push(rows, order_line(order))
+  }
+  write_file(path, join(rows, "\n"))
+}
+
+fn load(path: Str) -> List<orders.Order> uses { Fs }
+  doc "Read saved orders. Lines that cannot be read are left out."
+{
+  match read_file(path) {
+    None => {
+      return []
+    }
+    Some(body) => {
+      var out: List<orders.Order> = []
+      for row in split(body, "\n") {
+        match read_order(row) {
+          None => {
+          }
+          Some(order) => {
+            out = push(out, order)
+          }
+        }
+      }
+      return out
+    }
+  }
+}
+
+test "orders survive a round trip" {
+  save("orders.txt", samples.all_orders())
+  assert load("orders.txt") == samples.all_orders()
+  assert load("nothing.txt") == []
+}
+
+test "damaged lines are left out" {
+  assert order_line(samples.order()) == "1;3;2026-01-05;O;T-100*2;P-200*60"
+  write_file("x", "1;3;2026-01-05;O;T-100*2\nrubbish\n2;3;2026-01-05;?")
+  assert len(load("x")) == 1
+  assert read_status("") == None
+}

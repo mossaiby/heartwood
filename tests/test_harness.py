@@ -18,6 +18,7 @@ from harness.task import ROOT, load_tasks, score, validate
 from interfaces import INTERFACES, manual
 
 TASKS = {t.id: t for t in load_tasks(ROOT / "tasks" / "practice")}
+MEDIUM = load_tasks(ROOT / "tasks" / "practice-medium")
 PRICES = {"input": 3, "cache_read": 0.3, "cache_write": 3.75, "output": 15}
 
 
@@ -33,6 +34,22 @@ class Tasks(unittest.TestCase):
         for t in TASKS.values():
             self.assertEqual(validate(t), [], t.id)
 
+    def test_medium_tasks(self):
+        self.assertEqual(sorted(t.type for t in MEDIUM), [1, 2, 3, 4, 5, 6])
+        self.assertEqual({t.size for t in MEDIUM}, {"medium"})
+
+    def medium_task(self, t):
+        self.assertEqual(validate(t), [])
+        for i in INTERFACES:
+            end = run(t, i, reference(t, i, 0))
+            self.assertEqual((end["status"], end.get("problems"), end.get("ended")), ("scored", [], "done"), i)
+
+    def test_programs_are_in_standard_format(self):
+        """Otherwise agents using text and agents using the graph would not see the same code."""
+        from heartwood import load_text, to_text
+        for t in MEDIUM:
+            self.assertEqual(to_text(load_text(t.files)[0]), t.files, t.id)
+
     def test_reference_works_everywhere(self):
         for t in TASKS.values():
             for i in INTERFACES:
@@ -46,6 +63,10 @@ class Tasks(unittest.TestCase):
         self.assertIn("reference solution fails", " ".join(validate(replace(t, solution=t.files))))
         self.assertIn("not valid", " ".join(validate(replace(t, files={"m": "fn"}))))
         self.assertIn("no hidden tests", " ".join(validate(replace(t, hidden=""))))
+
+
+for _t in MEDIUM:  # one test each, so that they run in parallel
+    setattr(Tasks, "test_medium_" + _t.id.replace("-", "_"), lambda self, t=_t: self.medium_task(t))
 
 
 class Scoring(unittest.TestCase):

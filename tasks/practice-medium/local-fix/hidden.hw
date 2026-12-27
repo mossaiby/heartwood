@@ -1,0 +1,14 @@
+test "overdue invoices are still open" {
+  var late = samples.invoice()
+  late.state = invoices.State.Overdue(2)
+  let customer = samples.people()[2]
+  assert invoices.open_amount([late], 3) == 6341
+  assert !invoices.has_credit(customer, [late], 495000)
+  assert reports.debt_list(samples.people(), [late]) == ["Cleo owes 63.41 (1% of the credit)"]
+}
+
+test "paid invoices are not" {
+  let paid = invoices.pay(samples.invoice(), 9502)
+  assert invoices.open_amount([paid, samples.invoice()], 3) == 5841
+  assert reports.debt_list(samples.people(), [paid]) == []
+}

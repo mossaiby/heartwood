@@ -1,0 +1,10 @@
+test "spent by each customer" {
+  let people = samples.people()
+  let all = samples.all_orders()
+  assert reports.spent_by(all, people[2], samples.catalogue()) == 3958
+  assert reports.spent_by(all, people[1], samples.catalogue()) == 11519
+  // the only order was cancelled
+  assert reports.spent_by(all, people[0], samples.catalogue()) == 0
+  assert reports.spent_by(concat(all, all), people[2], samples.catalogue()) == 7916
+  assert reports.spent_by([], people[2], samples.catalogue()) == 0
+}

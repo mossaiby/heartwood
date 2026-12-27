@@ -1,0 +1,1 @@
+Add a function `spent_by` to the module `reports`. It takes a list of orders, `all`, a `customer` (the whole record) and the `catalogue`, in this order, and returns how much this customer has spent, in cents: the net amounts of all the customer's orders that count for the figures, so without cancelled ones.

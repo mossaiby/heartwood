@@ -1,0 +1,18 @@
+{
+  "type": 1,
+  "size": "medium",
+  "program": "examples/depot",
+  "checks": [
+    {
+      "signature": "reports.spent_by",
+      "is": "fn spent_by(all: List<orders.Order>, customer: customers.Customer, catalogue: List<items.Item>) -> Int"
+    }
+  ],
+  "solution": [
+    {
+      "file": "reports.hw",
+      "old": "fn debt_list(",
+      "new": "fn spent_by(all: List<orders.Order>, customer: customers.Customer, catalogue: List<items.Item>) -> Int {\n  var sum = 0\n  for order in orders.of_customer(all, customer.id) {\n    if counts(order.status) {\n      sum = sum + orders.net(order, customer, catalogue)\n    }\n  }\n  return sum\n}\n\nfn debt_list("
+    }
+  ]
+}

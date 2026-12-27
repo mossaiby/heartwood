@@ -1,0 +1,13 @@
+test "the renamed field is used everywhere" {
+  var order = samples.order()
+  assert order.lines[1] == orders.Line { code: "P-200", quantity: 60 }
+  order.lines[0].quantity = 5
+  assert orders.units(orders.add_line(order, "T-100", 1)) == 66
+  assert refunds.ordered(order, "T-100") == 5
+  assert archive.order_line(order) == "1;3;2026-01-05;O;T-100*5;P-200*60"
+}
+
+test "other records are unchanged" {
+  assert samples.back().qty == 1
+  assert samples.moves()[0].qty == 20
+}

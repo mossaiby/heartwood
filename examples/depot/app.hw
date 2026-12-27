@@ -1,0 +1,83 @@
+// The daily run.
+const ORDERS_FILE: Str = "orders.txt"
+
+const STOCK_FILE: Str = "stock.txt"
+
+fn process(order: orders.Order, levels: List<stock.Level>, catalogue: List<items.Item>) -> orders.Order
+  doc "Get an open order ready, or cancel it if it has problems."
+{
+  if !orders.can_change(order) {
+    return order
+  }
+  let found = orders.problems(order, catalogue)
+  if len(found) > 0 {
+    return orders.cancel(order, found[0])
+  }
+  var out = order
+  if orders.reserve_all(order, levels) != None {
+    out.status = orders.Status.Ready
+  }
+  return out
+}
+
+fn process_all(all: List<orders.Order>, levels: List<stock.Level>, catalogue: List<items.Item>) -> List<orders.Order>
+  doc "Process orders one after the other, so that goods are not promised twice."
+{
+  var left = levels
+  var out: List<orders.Order> = []
+  for order in all {
+    let next = process(order, left, catalogue)
+    if order.status == orders.Status.Open && next.status == orders.Status.Ready {
+      match orders.reserve_all(order, left) {
+        None => {
+        }
+        Some(rest) => {
+          left = rest
+        }
+      }
+    }
+    out = push(out, next)
+  }
+  return out
+}
+
+fn daily(people: List<customers.Customer>, levels: List<stock.Level>, catalogue: List<items.Item>) uses { Clock, Fs, Out } {
+  let all = process_all(archive.load(ORDERS_FILE), levels, catalogue)
+  archive.save(ORDERS_FILE, all)
+  write_file(STOCK_FILE, reports.stock_list(levels, catalogue))
+  print(dates.show(now()) + ": " + reports.overview(all, people, catalogue))
+  for row in reports.late_list(all, people, now()) {
+    print("late: " + row)
+  }
+}
+
+fn main() uses { Clock, Fs, Out } {
+  archive.save(ORDERS_FILE, samples.all_orders())
+  daily(samples.people(), samples.levels(), samples.catalogue())
+}
+
+test "processing" {
+  var order = samples.order()
+  assert process(order, samples.levels(), samples.catalogue()).status == orders.Status.Ready
+  order.lines[0].qty = 100
+  assert process(order, samples.levels(), samples.catalogue()).status == orders.Status.Open
+  order.lines = []
+  let status = process(order, samples.levels(), samples.catalogue()).status
+  assert status == orders.Status.Cancelled("the order is empty")
+}
+
+test "goods are not promised twice" {
+  var order = samples.order()
+  order.lines = [orders.Line { code: "T-100", qty: 10 }]
+  let all = process_all([order, order], samples.levels(), samples.catalogue())
+  assert all[0].status == orders.Status.Ready
+  assert all[1].status == orders.Status.Open
+}
+
+test "the daily run" {
+  set_clock(9506)
+  archive.save(ORDERS_FILE, samples.all_orders())
+  daily(samples.people(), samples.levels(), samples.catalogue())
+  assert printed() == "2026-01-10: 2 orders, 72 units, 154.77\nlate: order 1 for Cleo\n"
+  assert archive.load(ORDERS_FILE)[0].status == orders.Status.Ready
+}

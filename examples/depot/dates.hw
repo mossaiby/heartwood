@@ -1,0 +1,121 @@
+// Dates are stored as days since 1 January 2000, which was a Saturday.
+record Date {
+  year: Int,
+  month: Int,
+  day: Int,
+}
+
+const FIRST_YEAR: Int = 2000
+
+fn is_leap(year: Int) -> Bool {
+  return year % 4 == 0 && year % 100 != 0 || year % 400 == 0
+}
+
+fn days_in_year(year: Int) -> Int {
+  return if is_leap(year) { 366 } else { 365 }
+}
+
+fn days_in_month(year: Int, month: Int) -> Int {
+  let lengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  return if month == 2 && is_leap(year) { 29 } else { lengths[month - 1] }
+}
+
+fn to_days(date: Date) -> Int {
+  var days = date.day - 1
+  for y in range(FIRST_YEAR, date.year) {
+    days = days + days_in_year(y)
+  }
+  for m in range(1, date.month) {
+    days = days + days_in_month(date.year, m)
+  }
+  return days
+}
+
+fn from_days(days: Int) -> Date {
+  var left = days
+  var year = FIRST_YEAR
+  while left >= days_in_year(year) {
+    left = left - days_in_year(year)
+    year = year + 1
+  }
+  var month = 1
+  while left >= days_in_month(year, month) {
+    left = left - days_in_month(year, month)
+    month = month + 1
+  }
+  return Date { year: year, month: month, day: left + 1 }
+}
+
+fn show(days: Int) -> Str
+  doc "For example 2026-03-09."
+{
+  let date = from_days(days)
+  return str(date.year) + "-" + fmt.two_digits(date.month) + "-" + fmt.two_digits(date.day)
+}
+
+fn parse(s: Str) -> Option<Int>
+  doc "Read a date such as 2026-03-09. None if it is not a valid date."
+{
+  let parts = split(s, "-")
+  if len(parts) != 3 {
+    return None
+  }
+  let year = number(parts[0])
+  let month = number(parts[1])
+  let day = number(parts[2])
+  if year < FIRST_YEAR || month < 1 || month > 12 || day < 1 {
+    return None
+  }
+  if day > days_in_month(year, month) {
+    return None
+  }
+  return Some(to_days(Date { year: year, month: month, day: day }))
+}
+
+fn number(s: Str) -> Int
+  doc "The number in a part of a date, or -1."
+{
+  return match parse_int(s) {
+    Some(n) => n
+    None => -1
+  }
+}
+
+fn is_weekend(days: Int) -> Bool {
+  return days % 7 < 2
+}
+
+fn add_workdays(start: Int, count: Int) -> Int
+  doc "The day that is `count` working days after `start`."
+{
+  var day = start
+  var left = count
+  while left > 0 {
+    day = day + 1
+    if !is_weekend(day) {
+      left = left - 1
+    }
+  }
+  return day
+}
+
+test "days and dates" {
+  assert to_days(Date { year: 2000, month: 1, day: 1 }) == 0
+  assert show(59) == "2000-02-29"
+  assert show(366) == "2001-01-01"
+  assert parse("2026-03-09") == Some(9564)
+  assert show(9564) == "2026-03-09"
+}
+
+test "bad dates" {
+  assert parse("2026-02-29") == None
+  assert parse("2026-13-01") == None
+  assert parse("soon") == None
+}
+
+test "working days" {
+  assert is_weekend(0)
+  assert !is_weekend(2)
+  assert add_workdays(6, 1) == 9
+  assert add_workdays(2, 4) == 6
+}

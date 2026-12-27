@@ -1,0 +1,1 @@
+Give the function `dates.add_workdays` a third parameter, `holidays`, of type `List<Int>`. Days in this list are not working days either. All existing calls should pass an empty list for now, so nothing else changes.
