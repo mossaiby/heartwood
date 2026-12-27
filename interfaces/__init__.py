@@ -41,14 +41,23 @@ def language_guide() -> str:
     return (Path(__file__).parent / "language.md").read_text(encoding="utf-8")
 
 
+def shown_call(name: str, args: dict) -> str:
+    """A tool call for people and models to read. Not JSON, which agents took for a part of the arguments."""
+    out = [f"> {name}"]
+    for k, v in args.items():
+        text = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+        out.append(f"  {k}: {text}" if "\n" not in text else f"  {k}:\n" + "\n".join(f"    {x}" for x in text.split("\n")))
+    return "\n".join(out)
+
+
 def manual(cls: type[Interface]) -> str:
     """How to use one interface. The replies in the examples come from running them."""
-    out = [cls.guide.strip(), "\nExamples"]
+    out = [cls.guide.strip(), "\nExamples (each tool call is shown as its name and its parameters, then the reply)"]
     for title, calls in cls.examples:
         out.append(f"\n{title}:")
         session = cls(SAMPLE)
         for name, args in calls:
-            out.append(f"> {name} {json.dumps(args, ensure_ascii=False)}\n{session.call(name, args)}")
+            out.append(f"{shown_call(name, args)}\n{session.call(name, args)}")
     return "\n".join(out) + "\n"
 
 

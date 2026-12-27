@@ -1,6 +1,6 @@
 # Experiment design: does a program graph beat text for coding agents?
 
-*Draft 4, 2026-12-27. Steps 1 to 3 (the core, the interfaces and the harness) are built; no real agent has been run. Numbers marked (tune) are starting guesses to be settled by the pilot.*
+*Draft 5, 2026-12-27. Steps 1 to 3 (the core, the interfaces and the harness) are built. Real agents have only been tried on practice tasks, to choose a model. The Python baseline (section 2) is planned, not built. Numbers marked (tune) are starting guesses to be settled by the pilot.*
 
 ## 1. Question and hypotheses
 
@@ -35,7 +35,28 @@ How to read the comparisons:
 
 If T+ matches G, the right product is better tools for existing languages, not a new language.
 
+### Python baseline (P)
+
+All four interfaces use Heartwood, a language no model has seen in training. They can show whether a graph beats text *within Heartwood*, but not how far any of them is from a language that models know well. A fifth setup, **P**, measures that distance: the same tasks on the same programs, written in Python.
+
+| | P |
+|---|---|
+| Program | A faithful translation of the Heartwood program into ordinary, fully typed Python: the same definitions, modules and tests |
+| Tools | The same text tools as T, with the same limits on what they show |
+| Checking | A strict type checker runs after every edit, and its messages are returned in the same way |
+| Instructions | A tool manual, but no language guide, since models know Python |
+| Scoring | The same hidden tests and structural checks, translated |
+
+How to read it:
+
+- **T vs P:** the price of an unfamiliar language, with the same way of editing. It includes the language guide, which is paid for in every reply.
+- **G vs P:** whether the graph makes up for that price. This is the practical question for anyone choosing a language today.
+
+**P has no part in the decision rule.** It differs from G in language, training, checker and interface all at once, so a gap cannot be pinned on any one of them. A loss to P does not refute the graph, and a win over T+ does not show that Heartwood is worth using instead of Python. Both results must be reported together.
+
 ### Held constant
+
+These hold for the four Heartwood interfaces. P shares the task text, model settings, limits and scoring method.
 
 - One checker, one interpreter, and one set of diagnostics with the same codes and wording.
 - The checker runs automatically after every edit in all four interfaces.
@@ -117,6 +138,7 @@ fn page_count(rows: Int, size: Int) -> Int
 | `rename d14 NEW` / `move d14 MODULE` | One record changes |
 | `param add d14 size: Int = 25` | Add a parameter and pass `25` at every existing call |
 | `param remove d14 size` | Remove it here and at every call |
+| `member add orders.Payment Voucher(Str)` | Add a field or case; `member change` and `member remove` likewise |
 | `effects d14 { Fs }` | Set the declared effects |
 | `doc d14 "..."` / `drop d14` | Set the doc / delete the definition |
 
@@ -134,6 +156,34 @@ Rules:
 - **G has two more edits than first planned:** `signature` changes a signature without touching callers, and `define` replaces a whole definition, such as an enum.
 - **G and J allow several changes in one call,** applied together. Names in new code are looked up after all of them.
 - **Every reply in the manuals is produced by running the example,** so a manual cannot be wrong about its tools. Each manual has two worked examples and stays below 6,000 characters (about 1,500 tokens). The description of the language is separate and the same for all four.
+
+### Changed after the first runs with a real agent
+
+A free model solved the practice tasks through T and G. G took more replies than T on every task both had finished: 92 of the 118 tool calls in its first four finished runs were for reading. The programs have only 19 definitions, so T can read everything at once. These changes were made on practice tasks only:
+
+- **`show` accepts a module** and shows all of it, in G and J. The agent kept trying this, and then asked for up to 19 IDs in one call instead.
+- **Fields and cases have their own edits.** They have no statement handles, and the agent failed five times to change an enum as if they had.
+- **The reply to an edit shows each changed definition as it is now,** if it is at most 30 lines long. The agent used to read it again after almost every edit.
+
+**Result:** the changes did not make G cheaper. The same free model, one run per task on the six small practice tasks:
+
+| | T | T+ | G before | G after |
+|---|---|---|---|---|
+| Solved | 6 of 6 | 5 of 6 | 6 of 6 | 6 of 6 |
+| Replies per run | 11.5 | 17.3 | 28.0 | 25.2 |
+| Cost per run (made-up prices) | 0.067 | 0.105 | 0.158 | 0.184 |
+
+One run per task is too few to rank the interfaces, but nothing here favours G on small programs. What the logs show:
+
+- The agent now reads whole modules, and used `member add` to solve the enum task. It still re-reads what an edit has just shown.
+- The manuals print examples as `edit {"script": "..."}`. The agent took this literally and sent JSON inside the script, seven times in one run.
+- The T+ failure came from the model. It planned the right edit again and again, but each time called the same query instead, and gave up without changing anything.
+
+After that, all four manuals were changed to show example calls as a name with plain parameters, and the search tools now say that text is taken literally.
+
+The small program cannot show what a graph is for, because an agent can read all of it. A second practice set therefore uses `examples/depot`, with 224 definitions in about 2,000 lines, and one task of each type (`tasks/practice-medium`).
+
+T+ must get the same attention on the same practice tasks before the pilot. Otherwise only the side we hope for would be tuned.
 
 ### The same bug fix in each interface
 
@@ -198,6 +248,8 @@ Type 6 is the most informative. No single tool does it, so T+ has no shortcut.
 
 **Avoiding bias:** write and freeze the tasks before tuning any interface. Tune only on separate practice tasks. Do not write tasks around the edit list in section 5.
 
+**For the Python baseline:** task texts must not depend on Heartwood syntax, so that one text serves all five setups; where a type or signature must be named, both forms are written by the same rule. Translations are frozen together with the tasks. Each must pass the same checks before use, and must give the same results as the original on the visible and hidden tests. Behaviour that differs between the languages, such as overflow and integer division of negative numbers, is kept out of the tasks. Agents' Python code runs in a separate process with a time limit and without access to files or the network.
+
 ## 7. Measurements
 
 **Caution for H4.** The core is written in Python, so its parser is much slower than a native one. T and T+ re-read only the changed file, unless names were added or removed, which needs a full re-read (0.3 to 0.7 s for 9,000 lines, against about 7 ms for one changed file). Python's own compiler, written in C, parses and compiles at a rate of about 0.04 s for that many lines. Parsing times must therefore be reported together with what a native parser would need, or H4 would be decided by our own slow code.
@@ -212,7 +264,7 @@ Type 6 is the most informative. No single tool does it, so T+ has no shortcut.
 - Tokens spent reading compared with writing
 - Time split into model, parsing, checking and tests (for H4)
 
-**Runs:** 30 tasks × 4 interfaces × 5 repeats = 600 runs per model. Use at least two models of different strength, since a benefit might exist only for weaker ones. Run order is randomized.
+**Runs:** 30 tasks × 4 interfaces × 5 repeats = 600 runs per model, plus 150 for the Python baseline. Use at least two models of different strength, since a benefit might exist only for weaker ones. Run order is randomized.
 
 **Analysis:** compare interfaces on the same task, with 95% intervals from resampling whole tasks. Repeats of one task are not independent evidence.
 
@@ -250,6 +302,8 @@ Thirty tasks may be too few to pin down a 5-point difference in success. The pil
 | Models have trained heavily on text editing and never on G | Familiar syntax and equal examples. Any G win is then a conservative result, but a loss does not rule out a gain after training. |
 | Our own preference for G | T+ as a strong rival, frozen tasks, fixed decision rule |
 | Handles and revisions add tokens to every view | Reading cost is measured separately; can test handles on demand |
+| A win over T+ is mistaken for a win over existing languages | The Python baseline is always reported next to the decision |
+| The Python translation is unusually easy or hard | Mechanical, reviewed translation with the same structure and tests; frozen with the tasks |
 | Heartwood is a toy | Results cover small typed programs only. A win justifies the next step, not a general claim. |
 | Generated filler makes the large program unnatural | Tasks touch hand-reviewed parts only; filler must be plausible and callable |
 
@@ -263,7 +317,8 @@ Python 3.11, standard library only for the core.
 | 2. Interfaces (done) | T, T+, J and G over the core | One scripted fix works through all four |
 | 3. Harness (done) | Agent loop, logging, scoring, replay | A scripted fake agent completes a run and its log replays exactly |
 | 4. Pilot | 6 tasks × 4 interfaces × 3 repeats = 72 runs, one model | Variation and cost per run are known |
-| 5. Main run | Full task set | The decision rule gives an answer |
+| 5. Python baseline | Translated programs and tasks, type checker, separate process for running code | Every translated task passes the same checks as its original, and gives the same test results |
+| 6. Main run | Full task set, all five setups | The decision rule gives an answer |
 
 Steps 1 to 3 need no model calls. The pilot tells us what the main run would cost before we commit to it.
 

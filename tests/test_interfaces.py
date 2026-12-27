@@ -186,6 +186,7 @@ class Manuals(unittest.TestCase):
             with self.subTest(name):
                 text = manual(cls)
                 self.assertNotIn("error:", text)
+                self.assertNotRegex(text, r"(?m)^> .*\{", "calls shown as JSON were copied into the arguments")
                 self.assertLessEqual(len(text), 6000, "about 1,500 tokens")
                 self.assertEqual(len(cls.examples), 2)
                 for t in cls.tools():
@@ -266,6 +267,43 @@ class TextTools(unittest.TestCase):
 
 
 class GraphTools(unittest.TestCase):
+    def test_show_a_whole_module(self):
+        for cls in (Graph, JsonTree):
+            g = cls(SHOP)
+            ids = [f"d{d.id}" for d in g.program.in_module("orders")]
+            self.assertEqual(g.call("show", {"names": ["orders"]}), g.call("show", {"names": ids}), cls)
+            self.assertEqual(g.call("show", {"names": ["orders", ids[0]]}), g.call("show", {"names": ids}), cls)
+            self.assertIn("the modules are orders, report", g.call("show", {"names": []}))
+
+    def test_fields_and_cases(self):
+        g = Graph(SHOP)
+        edit = lambda script: g.call("edit", {"script": script})
+        before = {m.name: m.id for m in g.program.index()["orders", False, "Payment"].members}
+        self.assertIn("missing cases: Voucher", edit("member add orders.Payment Voucher(Str)"))
+        self.assertIn("orders.Payment (enum) has no statements; use `member add`", edit("edit orders.Payment@r1\nreplace s1: Cash"))
+        out = edit("member add orders.Payment Voucher(Str)\nedit orders.describe@r1\nbody: return \"?\"")
+        self.assertTrue(out.endswith("0 errors"), out)
+        self.assertIn("  Voucher(Str),", out)
+        after = {m.name: m.id for m in g.program.index()["orders", False, "Payment"].members}
+        self.assertEqual({k: v for k, v in after.items() if k != "Voucher"}, before)
+        self.assertNotIn(after["Voucher"], before.values())
+        # an ID is not used again, so nothing can point at the wrong case
+        self.assertTrue(edit("member remove orders.Payment.Voucher").endswith("0 errors"))
+        self.assertTrue(edit("member add orders.Payment Coin").endswith("0 errors"))
+        self.assertNotIn(g.program.index()["orders", False, "Payment"].members[-1].id, after.values())
+        self.assertIn("  Coin(Int),", edit("member change orders.Payment Coin(Int)"))
+        self.assertIn("E_TYPE", edit("member change orders.Order id: Str"))
+        for script, why in [("member add orders.Line qty: Int", "already has"), ("member change orders.Line x: Int", "no member `x`"),
+                            ("member add orders.total x: Int", "not a record or enum"), ("member add orders.Line X", "E_SYNTAX"),
+                            ("member remove orders.Line", "name a field or case"), ("member add orders.Line x: Nope", "Nope")]:
+            self.assertIn(why, edit(script))
+
+    def test_an_edit_shows_the_current_state(self):
+        g = Graph(SHOP)
+        g.call("edit", {"script": "edit orders.total@r1\nreplace s2: return sum"})
+        out = g.call("edit", {"script": "edit orders.total@r2\ninsert start: let unused = 1"})
+        self.assertIn(g.call("show", {"names": ["orders.total"]}), out)
+
     def edit(self, s, script):
         return s.call("edit", {"script": script})
 
@@ -339,7 +377,7 @@ move view.first paging
         s = Graph({"m": "fn f() {\n  let a = 1\n  let b = 2\n  let c = 3\n}\n"})
         self.edit(s, "edit m.f@r1\ndelete s2")
         out = self.edit(s, "edit m.f@r2\ninsert after s1: let d = 4")
-        self.assertIn("s4 let d = 4", out)
+        self.assertIn("s4   let d = 4", out)
         self.assertEqual(re.findall(r"^s(\d+)", s.call("show", {"names": ["m.f"]}), re.M), ["1", "4", "3"])
         self.assertIn("stale: m.f is now d1@r3", self.edit(s, "edit m.f@r2\ndelete s1"))
 

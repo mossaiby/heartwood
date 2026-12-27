@@ -456,9 +456,9 @@ Patterns: "_", "name", 5, true, ["str","x"], ["some","name"], ["none"], ["case",
     def t_sig(self, names: list) -> str:
         return "\n".join(dump(self.entry(locate(self.program, n)[0], False)) for n in names)
 
-    @tool("Show complete definitions.", names=names_of("definitions"))
+    @tool("Show complete definitions.", names=names_of("definitions, or modules to show completely"))
     def t_show(self, names: list) -> str:
-        return "\n".join(dump(self.entry(locate(self.program, n)[0], True)) for n in names)
+        return "\n".join(dump(self.entry(d, True)) for d in self.wanted(names))
 
     def places(self, hits: list) -> list[str]:
         by: dict[int, list] = {}
@@ -482,7 +482,7 @@ Patterns: "_", "name", 5, true, ["str","x"], ["some","name"], ["none"], ["case",
     def t_uses(self, name: str) -> str:
         return "\n".join(dump(self.entry(d, False)) for d in uses(self.program, locate(self.program, name)[0])) or "nothing"
 
-    @tool("Find a text in names, docs, notes and code (written as code, not as JSON).", text=STR)
+    @tool("Find a text in names, docs, notes and code (written as code, not as JSON). The text is taken literally, not as a pattern.", text=STR)
     def t_find(self, text: str) -> str:
         return self.clip(self.places(self.find_all(text)), "search for something longer") or "nothing found"
 

@@ -88,7 +88,7 @@ set `all`. The list is applied in order, and only if every edit fits."""
         a, b = max(int(first), 1), min(int(last or len(lines)), len(lines))
         return self.clip([f"{i} {lines[i - 1]}" for i in range(a, b + 1)], "read a smaller range") or "(no lines)"
 
-    @tool("Find lines that contain a text, in all files or one.", text=STR, file={**FILE, "optional": True})
+    @tool("Find lines that contain a text, in all files or one. The text is taken literally, not as a pattern.", text=STR, file={**FILE, "optional": True})
     def t_search(self, text: str, file: str = "") -> str:
         if not text:
             raise EditError("the text is empty")

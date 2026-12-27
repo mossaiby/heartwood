@@ -13,6 +13,7 @@ from heartwood.query import EditError, callers, locate, statement, statements, u
 from .base import STR, Interface, names_of, tool
 
 NAME = {**STR, "description": "module.name, module.Type.member, or an ID such as d14"}
+SHOWN_AFTER_EDIT = 30  # lines; longer definitions are not repeated in full after an edit
 _TARGET = r'(\w+\."[^"]*"(?:@r\d+)?|\S+)'
 # Operations start in the first column, so code (which is indented or on the same line) is never taken for one.
 OPS = [(k, re.compile(r)) for k, r in {
@@ -29,6 +30,8 @@ OPS = [(k, re.compile(r)) for k, r in {
     "move": rf"move {_TARGET} (\w+)\s*$",
     "param_add": rf"param add {_TARGET} (\w+\s*:[^=]+)=(.+)$",
     "param_remove": rf"param remove {_TARGET} (\w+)\s*$",
+    "member": rf"member (add|change) {_TARGET} (.+)$",
+    "member_remove": rf"member remove {_TARGET}\s*$",
     "effects": rf"effects {_TARGET} \{{(.*)\}}\s*$",
     "doc": rf'doc {_TARGET} (".*")\s*$',
     "drop": rf"drop {_TARGET}\s*$",
@@ -98,6 +101,17 @@ class GraphBase(Interface):
     def accepted(self, c: Change, changed: list) -> str:
         raise NotImplementedError
 
+    def wanted(self, names: list) -> list:
+        """The definitions meant by names, IDs, and names of whole modules, each once."""
+        if not names:
+            raise EditError(f"name definitions or modules; the modules are {', '.join(self.program.modules())}")
+        out: dict = {}
+        for n in names:
+            whole = n.strip() in self.program.modules()
+            for d in self.program.in_module(n.strip()) if whole else [locate(self.program, n)[0]]:
+                out[d.id] = d
+        return list(out.values())
+
     def find_all(self, text: str) -> list:
         """(definition, statement or None) for each match in names, docs, notes, members and code."""
         if not text:
@@ -126,6 +140,7 @@ class Graph(GraphBase):
     guide = """The program is a graph of definitions, not files. Each definition has an ID and a
 revision (`d14@r3`), and each statement has a handle (`s2`), shown on the left by `show`.
 Name things as module.name (`orders.total`), module.Type.member (`orders.Order.id`), or by ID.
+`show` also takes the name of a module, and shows all of it.
 Use `edit` to change the program with a script. All its operations are applied together, and only
 if the result has no errors. So put changes that depend on each other in one script. For work
 you cannot finish yet, use a hole such as `?todo`; the finished program must have none.
@@ -137,19 +152,22 @@ insert after s1: CODE            also `before s1`, `insert start: CODE`, `insert
 delete s3                        also `delete s3..s5`
 body: CODE                       replace the whole body
 signature: fn f(a: Int) -> Int   replace the signature only; callers are not changed
-define: DEFINITION               replace everything, for example a record or enum
+define: DEFINITION               replace everything
 These need no `edit` line, and accept names or IDs:
 add orders: DEFINITIONS          create definitions in a module, new or existing
 rename orders.Order.id number    every use follows
 move orders.money format
 param add orders.total rate: Int = 100     the value is passed at every existing call
 param remove orders.total rate
+member add orders.Order note: Str          a new last field, or a case such as `Card(Str)`
+member change orders.Order id: Str         another type for a field or case
+member remove orders.Order.note
 effects orders.save { Fs, Out }
 doc orders.total "Sum in cents."
 drop orders.old
 
-Handles stay the same when other statements change. New statements get new handles, which the
-reply lists. Names in new code are looked up after the whole script is applied."""
+Handles stay the same when other statements change. The reply to an edit shows what was changed as
+it is now, with new revisions and handles, so there is no need to show it again. Names in new code are looked up after the whole script is applied."""
     examples = [
         ("Fix a bug", [
             ("show", {"names": ["paging.page_count"]}),
@@ -199,9 +217,10 @@ reply lists. Names in new code are looked up after the whole script is applied."
     def full(self, d) -> str:
         return f"{self.tag(d)} {d.module}\n{self.printer(d.module).shown(d)}"
 
-    @tool("Show definitions, with statement handles.", names=names_of("definitions"))
+    @tool("Show definitions, with statement handles.", names=names_of("definitions, or modules to show completely"))
     def t_show(self, names: list) -> str:
-        return "\n".join(self.full(locate(self.program, n)[0]) for n in names)
+        text = "\n".join(self.full(d) for d in self.wanted(names))
+        return self.clip(text.split("\n"), "use `list`, and show fewer definitions at once")
 
     @tool("Show every use of a definition, field or case.", name=NAME)
     def t_callers(self, name: str) -> str:
@@ -223,7 +242,7 @@ reply lists. Names in new code are looked up after the whole script is applied."
     def t_uses(self, name: str) -> str:
         return "\n".join(self.head(d) for d in uses(self.program, locate(self.program, name)[0])) or "nothing"
 
-    @tool("Find a text in names, docs, notes and code.", text=STR)
+    @tool("Find a text in names, docs, notes and code. The text is taken literally, not as a pattern.", text=STR)
     def t_find(self, text: str) -> str:
         return self.clip(self.places(self.find_all(text)), "search for something longer") or "nothing found"
 
@@ -249,7 +268,7 @@ reply lists. Names in new code are looked up after the whole script is applied."
                 ops[-1][2].append(raw)
             elif raw.strip():
                 near = next((r for r in ("edit", "add", "replace", "insert", "delete", "body", "signature", "define", "rename",
-                                         "move", "param", "effects", "doc", "drop") if raw.split()[0].rstrip(":") == r), None)
+                                         "move", "param", "member", "effects", "doc", "drop") if raw.split()[0].rstrip(":") == r), None)
                 raise EditError(f"script line {n}: " + (
                     f"this is not a valid form of `{near}`" if near else "expected an operation; indent code that continues one")
                     + f": {raw.strip()[:80]}")
@@ -265,7 +284,10 @@ reply lists. Names in new code are looked up after the whole script is applied."
                     raise EditError(f"`{k.split('_')[0]}` needs an `edit ID@REVISION` line before it")
                 if now not in c.p.defs:
                     raise EditError("the definition being edited was dropped earlier in this script")
-                module = c.p.defs[now].module
+                module, kind = c.p.defs[now].module, c.p.defs[now].kind
+                if kind not in ("fn", "test") and k not in ("signature", "define"):
+                    raise EditError(f"{c.p.defs[now].qname} ({kind}) has no statements; use " + (
+                        "`define`" if kind == "const" else "`member add`, `member change`, `member remove` or `define`"))
             match k:
                 case "edit":
                     d, member = c.find(a[0], need_rev=True)
@@ -300,6 +322,10 @@ reply lists. Names in new code are looked up after the whole script is applied."
                     c.param_add(*a)
                 case "param_remove":
                     c.param_remove(*a)
+                case "member":
+                    c.member(a[1], a[2], a[0] == "change")
+                case "member_remove":
+                    c.member_remove(a[0])
                 case "effects":
                     d, _ = c.find(a[0])
                     if d.kind != "fn":
@@ -313,16 +339,19 @@ reply lists. Names in new code are looked up after the whole script is applied."
                 case "drop":
                     d, member = c.find(a[0])
                     if member:
-                        raise EditError("use `define` to remove a field or case")
+                        raise EditError("use `member remove` for a field or case")
                     c.drop(d.id)
 
     def accepted(self, c: Change, changed: list) -> str:
-        """IDs, revisions and new handles: what is needed to go on without reading again."""
-        out, brief = [], []
+        """What changed, as it is now: what is needed to go on without reading again."""
+        out, brief = ["applied; the current state:"], []
         for d in changed:
             old = c.before.defs.get(d.id)
             if d.id not in c.code:
                 brief.append(f"{self.tag(d)} {d.qname}")
+                continue
+            if old and (now := self.full(d)).count("\n") <= SHOWN_AFTER_EDIT:
+                out.append(now)
                 continue
             seen = {s.h for s in statements(old)} if old else set()
             new = [s for s in statements(d) if s.h not in seen]

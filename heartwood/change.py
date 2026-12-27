@@ -143,6 +143,35 @@ class Change:
         d.params, d.ret, d.effects = new[0].params, new[0].ret, new[0].effects
         self.pending.append((d.module, d))
 
+    def member(self, text: str, code: str, change: bool) -> None:
+        """Add a field or case at the end of a type, or give an existing one another type."""
+        d, member = self.find(text)
+        if member or d.kind not in ("record", "enum"):
+            raise EditError(f"{text} is not a record or enum")
+        new, _ = parse(code, d.module, "the field or case", lambda q: q.member(d.kind == "enum"))
+        old = next((m for m in d.members if m.name == new.name), None)
+        if change and not old:
+            raise EditError(f"{d.qname} has no member `{new.name}`; it has {', '.join(m.name for m in d.members)}")
+        if old and not change:
+            raise EditError(f"{d.qname} already has `{new.name}`; use `member change` to change its type")
+        d = self.own(d.id)
+        if old:
+            next(m for m in d.members if m.name == new.name).tys = new.tys
+        else:
+            new.id = f"{d.id}.{d.next_m}"
+            d.next_m += 1
+            d.members.append(new)
+        self.code.add(d.id)
+        self.pending.append((d.module, new))
+
+    def member_remove(self, text: str) -> None:
+        d, member = self.find(text)
+        if not member:
+            raise EditError("name a field or case, as in orders.Order.id")
+        d = self.own(d.id)
+        d.members = [m for m in d.members if m.id != member.id]
+        self.code.add(d.id)
+
     # -- statements
     def splice(self, did: int, first: int, last: int, new: list) -> None:
         """Replace statements first..last (handles of one block) by new ones."""
