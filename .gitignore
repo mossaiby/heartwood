@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.db
+.venv/
+
+# local clone of Blood, kept for reference only
+/upstream-blood/

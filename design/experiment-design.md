@@ -1,0 +1,276 @@
+# Experiment design: does a program graph beat text for coding agents?
+
+*Draft 3, 2026-12-27. Steps 1 (the core) and 2 (the interfaces) are built; the rest is not. Numbers marked (tune) are starting guesses to be settled by the pilot.*
+
+## 1. Question and hypotheses
+
+**Question.** If a program is stored as a typed graph and agents change it with small edits, do they reach correct programs at lower cost than with text files?
+
+| | Hypothesis | Would be refuted by |
+|---|---|---|
+| H1 | Graph edits lower the cost per solved task when changing existing code | No clear gap against the improved text interface (T+, section 2) |
+| H2 | On new code, the graph and text cost about the same | A clear gap either way |
+| H3 | A full syntax tree as JSON costs more than text | JSON matching or beating text |
+| H4 | Tokenizing and parsing are a negligible share of the time to a correct result | Parsing above 1% of total time |
+
+H4 tests the original motivation directly. We log it in every run, so it costs nothing extra.
+
+## 2. The four interfaces
+
+The first proposal had three. This draft adds **T+**, because without it we could not tell whether a win came from the graph itself or only from better tools.
+
+| | Source of truth | How the agent reads | How the agent edits |
+|---|---|---|---|
+| **T** Text | Files | Read file, search | Replace a string, write a file |
+| **T+** Text with semantic tools | Files | As T, plus the semantic queries in section 5 | As T, plus rename, move and signature-change tools |
+| **J** JSON tree | Graph | Semantic queries, answered in JSON | Send a whole definition as a JSON tree |
+| **G** Graph | Graph | Semantic queries, answered in compact code | Compact edits (section 5) |
+
+How to read the comparisons:
+
+- **G vs T:** the total benefit over how agents mostly work today.
+- **G vs T+:** the benefit of the graph as such. **This is the deciding comparison.**
+- **T+ vs T:** the benefit of better tools on ordinary text.
+- **J vs G:** the effect of notation. They also differ in edit size, so this is not a pure notation test.
+
+If T+ matches G, the right product is better tools for existing languages, not a new language.
+
+### Held constant
+
+- One checker, one interpreter, and one set of diagnostics with the same codes and wording.
+- The checker runs automatically after every edit in all four interfaces.
+- The same task text, starting program, model settings, turn limit and hidden tests.
+- An instruction manual for each interface with the same maximum length (1,500 tokens, tune) and the same number of worked examples. Manual tokens count toward cost.
+
+## 3. The mini-language: Heartwood
+
+It is small enough to build quickly, but rich enough to produce realistic mistakes. The syntax is deliberately familiar, so we test the interface and not the model's ability to learn odd notation.
+
+**Included**
+
+- **Types:** `Int`, `Bool`, `Str`, `List<T>`, `Option<T>`, records, and enums with data.
+- **Definitions:** functions, records, enums, constants and tests, grouped in modules. Names are always fully qualified across modules, so there are no imports.
+- **Statements:** `let`, `var`, assignment, `if`, `match` (must be exhaustive), `for`, `while`, `return`.
+- **Effects:** a function declares what it touches with `uses { Fs, Clock, Out }`. A caller must declare everything its callees use.
+- **Holes:** `?name` stands for a missing expression. The checker reports its expected type. A program with holes can be checked, but does not count as finished.
+
+**Left out:** user-defined generics, closures, traits, concurrency, ownership, floats, macros and native code generation. An interpreter is enough, since we are measuring agents and not runtime speed.
+
+```text
+fn page_count(rows: Int, size: Int) -> Int
+  doc "Pages needed to show all rows."
+{
+  let full = rows / size
+  return full
+}
+```
+
+**Settled while building the core**
+
+- **Case decides the kind of a name.** Types, constants and enum cases start upper-case; functions, variables, fields and modules lower-case. Parsing therefore never depends on types.
+- **One file is one module.** `paging.hw` holds module `paging`.
+- **Values never change.** `order.lines[0].qty = 2` updates the variable `order` only, not other copies. There are no references.
+- **`Int` is 64 bits** and traps on overflow. Division rounds toward zero.
+- **No shadowing.** A local name cannot be reused while it is visible.
+- **Ignored results are errors**, so `push(xs, 1)` on its own line is caught.
+- **Effects are faked** when running: files in memory, a settable clock, captured output. Tests may use every effect without declaring it.
+- **Comments** become notes on the nearest statement, member or definition. None are dropped, but some move when printed.
+
+## 4. The graph
+
+- **Definitions** have a permanent ID (`d14`) and a revision (`r3`). The name is only an attribute.
+- **References point to IDs, not names.** A rename therefore changes one record.
+- **Bodies** are typed trees. Each statement has a handle (`s1`, `s2`) that stays the same when other statements change. New statements get new handles, and old ones are never reused.
+- **Docs and notes** are attached to definitions and statements, because they cannot be reconstructed later.
+- **Derived data** (types, callers, effects) is computed and cached, never edited.
+
+**What gets re-checked**
+
+- A body edit re-checks that definition only.
+- A change to a signature or to declared effects re-checks the definition and its direct callers.
+- A change to a record or enum re-checks every definition that uses it.
+
+**Storage:** one SQLite file, with an append-only log of edits. The log gives us undo, replay and exact experiment records.
+
+**Text and graph share one path.** In T and T+, files are parsed into the same graph before checking. Printing a graph and parsing it back must give the same graph, apart from IDs. An automatic property test enforces this.
+
+## 5. Queries and edits
+
+### Queries (T+, J, G)
+
+| Query | Returns |
+|---|---|
+| `list [module]` | Definition names and signatures |
+| `sig NAME` | Signature, effects and doc |
+| `show NAME` | The body |
+| `callers NAME` / `uses NAME` | Who refers to it / what it refers to |
+| `find TEXT` | Matches in names, docs and bodies |
+
+### Edits (G)
+
+| Edit | Meaning |
+|---|---|
+| `add fn ...` (or record, enum, const, test) | Create a definition |
+| `replace s2: CODE` | Replace a statement |
+| `insert after s1: CODE` / `delete s1` | Add or remove a statement |
+| `body: CODE` | Replace the whole body |
+| `rename d14 NEW` / `move d14 MODULE` | One record changes |
+| `param add d14 size: Int = 25` | Add a parameter and pass `25` at every existing call |
+| `param remove d14 size` | Remove it here and at every call |
+| `effects d14 { Fs }` | Set the declared effects |
+| `doc d14 "..."` / `drop d14` | Set the doc / delete the definition |
+
+Rules:
+
+1. **All or nothing.** Several edits can be sent together. They are applied together or rejected together.
+2. **Stale edits are refused.** Each edit names the revision it was based on (`d14@r3`).
+3. **Invalid edits never enter the graph.** An unfinished step uses a hole instead.
+4. **Rejections help.** They give an error code, the location, the expected type and the closest valid options. T+ gets the same information in its diagnostics.
+
+### Settled while building the interfaces
+
+- **T+ is meant to be a strong rival.** It edits several files in one call, its refactoring tools rewrite only the definitions that change, and its queries still answer from the last readable version after a syntax error.
+- **G and J refuse invalid edits; T and T+ accept them and report the errors.** The messages are the same.
+- **G has two more edits than first planned:** `signature` changes a signature without touching callers, and `define` replaces a whole definition, such as an enum.
+- **G and J allow several changes in one call,** applied together. Names in new code are looked up after all of them.
+- **Every reply in the manuals is produced by running the example,** so a manual cannot be wrong about its tools. Each manual has two worked examples and stays below 6,000 characters (about 1,500 tokens). The description of the language is separate and the same for all four.
+
+### The same bug fix in each interface
+
+`page_count` must round up.
+
+**T and T+**
+
+```text
+replace in paging.hw
+old:   return full
+new:   return if rows % size == 0 { full } else { full + 1 }
+```
+
+If `return full` also occurs elsewhere in the file, the agent must quote more context.
+
+**J**, shortened here; the agent sends the entire definition:
+
+```json
+["fn","page_count",[["rows","Int"],["size","Int"]],"Int",
+ [["let","full",["/","rows","size"]],
+  ["return",["if",["==",["%","rows","size"],0],"full",["+","full",1]]]]]
+```
+
+**G**
+
+```text
+show page_count
+  d14@r3 fn page_count(rows: Int, size: Int) -> Int
+  s1 let full = rows / size
+  s2 return full
+
+edit d14@r3
+replace s2: return if rows % size == 0 { full } else { full + 1 }
+```
+
+On a small local fix like this, G has almost no advantage over T. Any gain should come from less reading and from changes that touch many places.
+
+## 6. Tasks
+
+**Programs:** three sizes, because the cost of finding things should grow with size.
+
+| Size | Definitions | Lines, roughly |
+|---|---|---|
+| Small | 20 | 300 |
+| Medium | 150 | 2,500 |
+| Large | 800 | 12,000 |
+
+**Task types:** six types with five tasks each, 30 in total. Each type is spread across the sizes.
+
+| Type | Example | Expected winner |
+|---|---|---|
+| 1. New function | Parse a date range | Tie |
+| 2. New feature, several definitions | Add discounts to billing | Tie or G |
+| 3. Local bug fix | Page count rounds down | Tie, or G on large programs |
+| 4. Rename or move | Rename a widely used record field | G and T+ over T |
+| 5. Signature change | Add a currency parameter to a function with 25 callers | G and T+ over T |
+| 6. Change that spreads | Add an enum case and handle it in every `match` | G |
+
+Type 6 is the most informative. No single tool does it, so T+ has no shortcut.
+
+**Scoring:** every task has hidden tests, run by the same interpreter. A solution must pass them, check cleanly and contain no holes. For types 4 and 5, a structural check also confirms that the change really happened. Each task needs a reference solution, and the unmodified program must fail its scoring.
+
+**Avoiding bias:** write and freeze the tasks before tuning any interface. Tune only on separate practice tasks. Do not write tasks around the edit list in section 5.
+
+## 7. Measurements
+
+**Caution for H4.** The core is written in Python, so its parser is much slower than a native one. T and T+ re-read only the changed file, unless names were added or removed, which needs a full re-read (0.3 to 0.7 s for 9,000 lines, against about 7 ms for one changed file). Python's own compiler, written in C, parses and compiles at a rate of about 0.04 s for that many lines. Parsing times must therefore be reported together with what a native parser would need, or H4 would be decided by our own slow code.
+
+**Main measure:** cost per solved task, meaning the token cost of *all* runs, failures included, divided by the number of solved runs. Tokens are weighted by the model's prices for uncached input, cached input and output.
+
+**Also recorded:**
+
+- Success rate
+- Tokens by kind, reported separately
+- Turns, rejected edits and failed checks
+- Tokens spent reading compared with writing
+- Time split into model, parsing, checking and tests (for H4)
+
+**Runs:** 30 tasks × 4 interfaces × 5 repeats = 600 runs per model. Use at least two models of different strength, since a benefit might exist only for weaker ones. Run order is randomized.
+
+**Analysis:** compare interfaces on the same task, with 95% intervals from resampling whole tasks. Repeats of one task are not independent evidence.
+
+## 8. Decision rule, fixed in advance
+
+On task types 3 to 6 combined:
+
+| Result | Conclusion |
+|---|---|
+| G costs at least 20% less than T+, the interval excludes zero, and success is no more than 5 points lower | Build the graph language |
+| G is close to T+, and both clearly beat T | Build semantic tools for an existing language |
+| Neither G nor T+ clearly beats T | Stop, or rethink the idea |
+| Anything else | Inconclusive; add tasks before deciding |
+
+Thirty tasks may be too few to pin down a 5-point difference in success. The pilot will show how much results vary, and we set the final task count from that, before the main run.
+
+## 9. What could mislead us
+
+| Risk | Response |
+|---|---|
+| Models have trained heavily on text editing and never on G | Familiar syntax and equal examples. Any G win is then a conservative result, but a loss does not rule out a gain after training. |
+| Our own preference for G | T+ as a strong rival, frozen tasks, fixed decision rule |
+| Handles and revisions add tokens to every view | Reading cost is measured separately; can test handles on demand |
+| Heartwood is a toy | Results cover small typed programs only. A win justifies the next step, not a general claim. |
+| Generated filler makes the large program unnatural | Tasks touch hand-reviewed parts only; filler must be plausible and callable |
+
+## 10. Build plan
+
+Python 3.11, standard library only for the core.
+
+| Step | Output | Done when |
+|---|---|---|
+| 1. Core (done) | Graph, parser, printer, checker, interpreter | Round-trip property test and checker tests pass |
+| 2. Interfaces (done) | T, T+, J and G over the core | One scripted fix works through all four |
+| 3. Harness | Agent loop, logging, scoring, replay | A scripted fake agent completes a run and its log replays exactly |
+| 4. Pilot | 6 tasks × 4 interfaces × 3 repeats = 72 runs, one model | Variation and cost per run are known |
+| 5. Main run | Full task set | The decision rule gives an answer |
+
+Steps 1 to 3 need no model calls. The pilot tells us what the main run would cost before we commit to it.
+
+```text
+heartwood/         graph, parser, printer, checker, interpreter, store
+interfaces/ text (T and T+), json_tree (J), graph_edits (G), language guide
+harness/    agent loop, logging, scoring, analysis
+tasks/      programs, task texts, hidden tests, reference solutions
+```
+
+## 11. Later, only if G wins
+
+- Two agents editing in parallel, with merging by meaning
+- Human views: code, summary and semantic diff
+- Restricting an agent by effect, for example "may not add `Fs`"
+- Compiling the graph to native code
+- Training a model on the edit format
+
+## 12. Choices made here that are easy to change
+
+1. Heartwood uses familiar syntax rather than a new compact notation.
+2. Handles are on statements, not on every expression, to keep views short.
+3. Effects must be declared, not inferred, so a change stops at the direct callers.
+4. The model provider is left open. The harness needs only a small adapter for each one.

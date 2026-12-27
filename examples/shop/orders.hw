@@ -1,0 +1,104 @@
+// Orders and how they are paid.
+const PAGE_SIZE: Int = 25
+  doc "Rows shown on one page."
+
+enum Payment
+  doc "How an order is paid. Amounts are in cents."
+{
+  // paid on delivery
+  Cash,
+  Card(Str),
+  Split(Int, Payment),
+}
+
+record Order {
+  id: Int,
+  customer: Str,
+  lines: List<Line>,
+  payment: Payment,
+  coupon: Option<Str>,
+}
+
+record Line {
+  item: Str,
+  qty: Int,
+  price: Int,
+}
+
+fn subtotal(order: Order) -> Int
+  doc "Sum of all lines, before discounts."
+{
+  var sum = 0
+  for line in order.lines {
+    sum = sum + line.qty * line.price
+  }
+  return sum
+}
+
+fn discount(coupon: Option<Str>) -> Int
+  doc "Discount in percent."
+{
+  match coupon {
+    None => { return 0 }
+    Some(code) => {
+      // unknown codes give nothing
+      return match upper(code) { "TEN" => 10, "HALF" => 50, _ => 0 }
+    }
+  }
+}
+
+fn total(order: Order) -> Int {
+  let sum = subtotal(order)
+  return sum - sum * discount(order.coupon) / 100
+}
+
+fn page_count(rows: Int, size: Int) -> Int
+  doc "Pages needed to show all rows."
+{
+  let full = rows / size
+  return if rows % size == 0 { full } else { full + 1 }
+}
+
+fn describe(payment: Payment) -> Str {
+  match payment {
+    Cash => { return "cash" }
+    Card(number) => { return "card " + slice(number, len(number) - 4, len(number)) }
+    Split(first, rest) => { return money(first) + " cash, then " + describe(rest) }
+  }
+}
+
+fn money(cents: Int) -> Str {
+  let rest = str(cents % 100)
+  return str(cents / 100) + "." + (if len(rest) == 1 { "0" + rest } else { rest })
+}
+
+test "total applies the coupon" {
+  var order = sample()
+  assert subtotal(order) == 2050
+  assert total(order) == 1845
+  order.coupon = None
+  order.lines[0].qty = 0
+  assert total(order) == 50
+}
+
+fn sample() -> Order
+  doc "An order for tests."
+{
+  return Order {
+    id: 7,
+    customer: "Ada",
+    lines: [Line { item: "tea", qty: 2, price: 1000 }, Line { item: "bag", qty: 1, price: 50 }],
+    payment: Payment.Split(500, Payment.Card("1234567890")),
+    coupon: Some("ten"),
+  }
+}
+
+test "pages round up" {
+  assert page_count(0, PAGE_SIZE) == 0
+  assert page_count(1, PAGE_SIZE) == 1
+  assert page_count(50, PAGE_SIZE) == 2
+}
+
+test "payment is described" {
+  assert describe(sample().payment) == "5.00 cash, then card 7890"
+}

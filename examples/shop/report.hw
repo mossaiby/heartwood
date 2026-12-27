@@ -1,0 +1,48 @@
+fn line(order: orders.Order) -> Str {
+  return join([str(order.id), order.customer, orders.money(orders.total(order))], ";")
+}
+
+fn save(path: Str, all: List<orders.Order>) uses { Clock, Fs, Out } {
+  var rows: List<Str> = []
+  for order in all {
+    rows = push(rows, line(order))
+  }
+  write_file(path, join(rows, "\n"))
+  print("saved " + str(len(rows)) + " at " + str(now()))
+}
+
+fn load_total(path: Str) -> Option<Int> uses { Fs }
+  doc "Sum of the totals in a saved report, in cents. None if there is no such file."
+{
+  let text = read_file(path)
+  match text {
+    None => { return None }
+    Some(body) => {
+      var sum = 0
+      var i = 0
+      let rows = split(body, "\n")
+      while i < len(rows) {
+        let parts = split(rows[i], ";")
+        sum = sum + (match parse_int(join(split(parts[2], "."), "")) {
+          Some(n) => n
+          None => 0
+        })
+        i = i + 1
+      }
+      return Some(sum)
+    }
+  }
+}
+
+test "a report can be saved and read back" {
+  set_clock(99)
+  save("out.csv", [orders.sample(), orders.sample()])
+  assert printed() == "saved 2 at 99\n"
+  assert load_total("out.csv") == Some(3690)
+  assert load_total("missing.csv") == None
+}
+
+fn main() uses { Clock, Fs, Out } {
+  save("out.csv", [orders.sample()])
+  print(line(orders.sample()))
+}

@@ -1,0 +1,347 @@
+"""G: the graph is the source of truth. Queries answer in compact code with statement handles,
+and changes are small edit scripts that are applied completely or not at all."""
+from __future__ import annotations
+
+import re
+
+from heartwood import CheckCache, Diag, Program, check, load_text, to_text
+from heartwood.change import Change, parse_block, parse_defs
+from heartwood.graph import If, Stmt, walk
+from heartwood.printer import Printer
+from heartwood.query import EditError, callers, locate, statement, statements, uses
+
+from .base import STR, Interface, names_of, tool
+
+NAME = {**STR, "description": "module.name, module.Type.member, or an ID such as d14"}
+_TARGET = r'(\w+\."[^"]*"(?:@r\d+)?|\S+)'
+# Operations start in the first column, so code (which is indented or on the same line) is never taken for one.
+OPS = [(k, re.compile(r)) for k, r in {
+    "edit": rf"edit {_TARGET}\s*$",
+    "add": r"add (\w+):(.*)$",
+    "replace": r"replace s(\d+)(?:\.\.s(\d+))?:(.*)$",
+    "insert": r"insert (after|before) s(\d+):(.*)$",
+    "insert_edge": r"insert (start|end):(.*)$",
+    "delete": r"delete s(\d+)(?:\.\.s(\d+))?\s*$",
+    "body": r"body:(.*)$",
+    "signature": r"signature:(.*)$",
+    "define": r"define:(.*)$",
+    "rename": rf'rename {_TARGET} (".*"|\w+)\s*$',
+    "move": rf"move {_TARGET} (\w+)\s*$",
+    "param_add": rf"param add {_TARGET} (\w+\s*:[^=]+)=(.+)$",
+    "param_remove": rf"param remove {_TARGET} (\w+)\s*$",
+    "effects": rf"effects {_TARGET} \{{(.*)\}}\s*$",
+    "doc": rf'doc {_TARGET} (".*")\s*$',
+    "drop": rf"drop {_TARGET}\s*$",
+}.items()]
+TAKES_CODE = {"add", "replace", "insert", "insert_edge", "body", "signature", "define"}
+_MARK = re.compile(r"^(\s*)\x00(\d+)\x00")
+
+
+class HandlePrinter(Printer):
+    """Prints statements with their handles in a left column."""
+
+    def stmt(self, s, ind: int = 0) -> str:
+        pad = "  " * ind
+        return f"{self.note(s.note, ind)}{pad}\0{s.h}\0{self.stmt_text(s, ind)}\n"
+
+    def stmt_text(self, s, ind: int) -> str:
+        # print `else if` as a nested `if`, so that its handle has a place
+        if isinstance(s, If) and s.els and len(s.els) == 1 and isinstance(s.els[0], If):
+            c = self.expr(s.c, ind, 0, True)
+            return f"if {c} {self.block(s.then, ind)} else {self.block(s.els, ind)}"
+        return super().stmt_text(s, ind)
+
+    def shown(self, d) -> str:
+        lines = self.definition(d).rstrip("\n").split("\n")
+        marks = [_MARK.match(x) for x in lines]
+        if not any(marks):
+            return "\n".join(lines)
+        wide = max(len(m[2]) for m in marks if m) + 2
+        return "\n".join((f"s{m[2]}".ljust(wide) + m[1] + x[m.end():]) if m else (" " * wide + x)
+                         for m, x in zip(marks, lines))
+
+
+class GraphBase(Interface):
+    """A program that only ever changes from one valid state to another."""
+    by = "graph"
+
+    def __init__(self, files: dict[str, str]):
+        super().__init__()
+        self.cache = CheckCache()
+        p, diags = load_text(files)
+        diags = diags or check(p, self.cache)
+        if any(d.is_error for d in diags):
+            raise ValueError("a graph must start from a valid program:\n" + "\n".join(d.render(p) for d in diags))
+        self.program: Program = p
+        self.messages = diags
+
+    def files(self) -> dict[str, str]:
+        return to_text(self.program)
+
+    def diags(self) -> list[Diag]:
+        return self.messages
+
+    def apply(self, act) -> str:
+        """Try a change on a copy; keep it only if it causes no errors."""
+        c = Change(self.program)
+        with self.timed("parse"):
+            act(c)
+        with self.timed("check"):
+            diags, cache = c.finish(self.cache)
+        if any(d.is_error for d in diags):
+            self.trial = c
+            raise EditError("rejected, nothing was changed\n" + self.report(diags, c.p))
+        self.program, self.cache, self.messages = c.p, cache, diags
+        # finish() may have replaced definitions by checked copies
+        return self.accepted(c, [c.p.defs[i] for i in c.touched if i in c.p.defs]) + self.report(diags, c.p)
+
+    def accepted(self, c: Change, changed: list) -> str:
+        raise NotImplementedError
+
+    def find_all(self, text: str) -> list:
+        """(definition, statement or None) for each match in names, docs, notes, members and code."""
+        if not text:
+            raise EditError("the text is empty")
+        out = []
+        p = self.program
+        for m in p.modules():
+            pr = Printer(p, m)
+            for d in p.in_module(m):
+                hits = [s for s in statements(d) if text in pr.stmt(s).split("{\n")[0]]
+                if hits:
+                    out += [(d, s) for s in sorted(hits, key=lambda s: s.h)]
+                elif text in pr.definition(d if not d.body else _headless(d)) or text in d.qname:
+                    out.append((d, None))
+        return out
+
+
+def _headless(d):
+    from dataclasses import replace
+    return replace(d, body=[])
+
+
+class Graph(GraphBase):
+    name = "G"
+    guide = """The program is a graph of definitions, not files. Each definition has an ID and a
+revision (`d14@r3`), and each statement has a handle (`s2`), shown on the left by `show`.
+Name things as module.name (`orders.total`), module.Type.member (`orders.Order.id`), or by ID.
+Use `edit` to change the program with a script. All its operations are applied together, and only
+if the result has no errors. So put changes that depend on each other in one script. For work
+you cannot finish yet, use a hole such as `?todo`; the finished program must have none.
+Operations start in the first column. Code follows on the same line, or on the next lines, indented.
+
+edit d14@r3                      choose what the next lines change, and the revision you saw
+replace s2: CODE                 also `replace s2..s4: CODE`, for neighbours in one block
+insert after s1: CODE            also `before s1`, `insert start: CODE`, `insert end: CODE`
+delete s3                        also `delete s3..s5`
+body: CODE                       replace the whole body
+signature: fn f(a: Int) -> Int   replace the signature only; callers are not changed
+define: DEFINITION               replace everything, for example a record or enum
+These need no `edit` line, and accept names or IDs:
+add orders: DEFINITIONS          create definitions in a module, new or existing
+rename orders.Order.id number    every use follows
+move orders.money format
+param add orders.total rate: Int = 100     the value is passed at every existing call
+param remove orders.total rate
+effects orders.save { Fs, Out }
+doc orders.total "Sum in cents."
+drop orders.old
+
+Handles stay the same when other statements change. New statements get new handles, which the
+reply lists. Names in new code are looked up after the whole script is applied."""
+    examples = [
+        ("Fix a bug", [
+            ("show", {"names": ["paging.page_count"]}),
+            ("edit", {"script": "edit paging.page_count@r1\n"
+                                "replace s2: return if rows % size == 0 { full } else { full + 1 }"}),
+            ("test", {}),
+        ]),
+        ("Add a parameter everywhere, then use it", [
+            ("callers", {"name": "view.label"}),
+            ("edit", {"script": "param add view.label prefix: Str = \"page \"\nedit view.label@r1\n"
+                                "replace s1:\n  let number = str(page)\n  return prefix + number"}),
+        ]),
+    ]
+
+    # -- queries
+    def printer(self, module: str) -> HandlePrinter:
+        return HandlePrinter(self.program, module)
+
+    def tag(self, d) -> str:
+        return f"d{d.id}@r{d.rev}"
+
+    def head(self, d) -> str:
+        return f"{self.tag(d)} {d.module}: {self.printer(d.module).signature(d)}"
+
+    def line(self, d, s) -> str:
+        text = Printer(self.program, d.module).stmt_text(s, 0).split("\n")[0]
+        return f"s{s.h} {text}"
+
+    @tool("List the modules, or the definitions in one module with their signatures.",
+          module={**STR, "optional": True})
+    def t_list(self, module: str = "") -> str:
+        p = self.program
+        if not module:
+            return "\n".join(f"{m} ({len(p.in_module(m))} definitions)" for m in p.modules())
+        if module not in p.modules():
+            raise EditError(f"there is no module `{module}`; the modules are {', '.join(p.modules())}")
+        return self.clip([f"{self.tag(d)} {self.printer(module).signature(d)}" for d in p.in_module(module)], "")
+
+    @tool("Show signatures with docs; for types, also the members.", names=names_of("definitions"))
+    def t_sig(self, names: list) -> str:
+        out = []
+        for n in names:
+            d = locate(self.program, n)[0]
+            out.append(self.head(d) + (f"\n  doc: {d.doc}" if d.doc else "") if d.kind in ("fn", "test") else self.full(d))
+        return "\n".join(out)
+
+    def full(self, d) -> str:
+        return f"{self.tag(d)} {d.module}\n{self.printer(d.module).shown(d)}"
+
+    @tool("Show definitions, with statement handles.", names=names_of("definitions"))
+    def t_show(self, names: list) -> str:
+        return "\n".join(self.full(locate(self.program, n)[0]) for n in names)
+
+    @tool("Show every use of a definition, field or case.", name=NAME)
+    def t_callers(self, name: str) -> str:
+        d, member, _ = locate(self.program, name)
+        return self.clip(self.places([(u, s) for u, ss in callers(self.program, d, member) for s in ss or [None]]), "") \
+            or "no uses"
+
+    def places(self, hits: list) -> list[str]:
+        out, last = [], None
+        for d, s in hits:
+            if d is not last:
+                out.append(f"{self.tag(d)} {d.qname}")
+                last = d
+            if s:
+                out.append("  " + self.line(d, s))
+        return out
+
+    @tool("List the definitions that one definition uses, with signatures.", name=NAME)
+    def t_uses(self, name: str) -> str:
+        return "\n".join(self.head(d) for d in uses(self.program, locate(self.program, name)[0])) or "nothing"
+
+    @tool("Find a text in names, docs, notes and code.", text=STR)
+    def t_find(self, text: str) -> str:
+        return self.clip(self.places(self.find_all(text)), "search for something longer") or "nothing found"
+
+    # -- edits
+    @tool("Change the program with an edit script. Applied completely or not at all.", script=STR)
+    def t_edit(self, script: str) -> str:
+        ops = self.read_script(script)
+        return self.apply(lambda c: self.run(c, ops))
+
+    @staticmethod
+    def read_script(script: str) -> list[tuple[str, list[str], str]]:
+        """(operation, arguments, code) for each operation."""
+        ops: list[tuple[str, list, list]] = []
+        for n, raw in enumerate(script.replace("\r\n", "\n").split("\n"), 1):
+            found = next(((k, m) for k, r in OPS if (m := r.match(raw))), None)
+            if found:
+                k, m = found
+                args = [x for x in m.groups()]
+                code = [args.pop()] if k in TAKES_CODE else []
+                ops.append((k, args, code))
+            elif ops and ops[-1][0] in TAKES_CODE and (raw[:1] in (" ", "\t", "}", "/", "") or ops[-1][0] in ("add", "define")):
+                ops[-1][2].append(raw)
+            elif raw.strip():
+                near = next((r for r in ("edit", "add", "replace", "insert", "delete", "body", "signature", "define", "rename",
+                                         "move", "param", "effects", "doc", "drop") if raw.split()[0].rstrip(":") == r), None)
+                raise EditError(f"script line {n}: " + (
+                    f"this is not a valid form of `{near}`" if near else "expected an operation; indent code that continues one")
+                    + f": {raw.strip()[:80]}")
+        if not ops:
+            raise EditError("the script is empty")
+        return [(k, a, "\n".join(c)) for k, a, c in ops]
+
+    def run(self, c: Change, ops: list) -> None:
+        now = None  # the definition chosen by `edit`
+        for k, a, code in ops:
+            if k in ("replace", "insert", "insert_edge", "delete", "body", "signature", "define"):
+                if now is None:
+                    raise EditError(f"`{k.split('_')[0]}` needs an `edit ID@REVISION` line before it")
+                if now not in c.p.defs:
+                    raise EditError("the definition being edited was dropped earlier in this script")
+                module = c.p.defs[now].module
+            match k:
+                case "edit":
+                    d, member = c.find(a[0], need_rev=True)
+                    if member:
+                        raise EditError(f"edit a whole definition: {d.qname}")
+                    now = d.id
+                case "add":
+                    for d in parse_defs(code, a[0], f"`add {a[0]}`"):
+                        c.add(a[0], d)
+                case "replace":
+                    c.splice(now, int(a[0]), int(a[1] or a[0]), parse_block(code, module, f"`replace s{a[0]}`"))
+                case "insert":
+                    c.insert(now, int(a[1]), parse_block(code, module, f"`insert {a[0]} s{a[1]}`"), a[0] == "after")
+                case "insert_edge":
+                    c.insert(now, None, parse_block(code, module, f"`insert {a[0]}`"), a[0] == "end")
+                case "delete":
+                    c.splice(now, int(a[0]), int(a[1] or a[0]), [])
+                case "body":
+                    c.body(now, parse_block(code, module, "`body`"))
+                case "signature":
+                    c.signature(now, code)
+                case "define":
+                    new = parse_defs(code, module, "`define`")
+                    if len(new) != 1:
+                        raise EditError("`define` takes one definition; use `add` for more")
+                    c.define(now, new[0])
+                case "rename":
+                    c.rename(*a)
+                case "move":
+                    c.move(*a)
+                case "param_add":
+                    c.param_add(*a)
+                case "param_remove":
+                    c.param_remove(*a)
+                case "effects":
+                    d, _ = c.find(a[0])
+                    if d.kind != "fn":
+                        raise EditError("only functions declare effects")
+                    c.own(d.id).effects = sorted({x.strip() for x in a[1].split(",") if x.strip()})
+                case "doc":
+                    d, member = c.find(a[0])
+                    if member:
+                        raise EditError("only definitions have a doc")
+                    c.own(d.id).doc = parse_defs(f'test {a[1]} {{}}', d.module, "`doc`")[0].name
+                case "drop":
+                    d, member = c.find(a[0])
+                    if member:
+                        raise EditError("use `define` to remove a field or case")
+                    c.drop(d.id)
+
+    def accepted(self, c: Change, changed: list) -> str:
+        """IDs, revisions and new handles: what is needed to go on without reading again."""
+        out, brief = [], []
+        for d in changed:
+            old = c.before.defs.get(d.id)
+            if d.id not in c.code:
+                brief.append(f"{self.tag(d)} {d.qname}")
+                continue
+            seen = {s.h for s in statements(old)} if old else set()
+            new = [s for s in statements(d) if s.h not in seen]
+            line = f"{self.tag(d)} {d.qname}"
+            if old and new:
+                line += "\n" + "\n".join("  " + self.line(d, s)[:60] for s in new)
+            elif new:
+                line += f" (s{min(s.h for s in new)}..s{max(s.h for s in new)}, in order)"
+            out.append(line)
+        if brief:
+            out.append("also changed: " + ", ".join(brief))
+        if c.dropped:
+            out.append("dropped: " + ", ".join(c.dropped))
+        return "\n".join(out) + "\n"
+
+    def place(self, d: Diag, p: Program | None) -> str:
+        """For code the agent has not seen with handles yet, quote the statement as well."""
+        text = d.render(p, "graph")
+        x = p.defs.get(d.def_id) if p else None
+        old = self.program.defs.get(d.def_id)
+        if x is None or not d.h or old and any(s.h == d.h for s in walk(old.body) if isinstance(s, Stmt)):
+            return text
+        body, i = statement(x, d.h)
+        return f"{text}\n    {Printer(p, x.module).stmt_text(body[i], 0).split(chr(10))[0][:80]}"
