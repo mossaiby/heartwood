@@ -37,7 +37,7 @@ class Usage:
 class ToolCall:
     id: str
     name: str
-    args: dict
+    args: dict            # or the text itself, if it was not a valid JSON object
 
 
 @dataclass

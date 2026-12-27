@@ -96,6 +96,8 @@ class Interface:
         f = self._methods().get(name)
         if not f:
             return f"error: there is no tool `{name}`; the tools are {', '.join(sorted(self._methods()))}"
+        if not isinstance(args, dict):
+            return "error: the arguments are not a valid JSON object"
         params = f.tool[1]
         for k, schema in params.items():
             if k not in args and not schema.get("optional"):
