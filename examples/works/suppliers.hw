@@ -1,0 +1,176 @@
+// How good our suppliers are.
+enum Grade {
+  A,
+  B,
+  C,
+}
+
+record Receipt {
+  purchase: purchases.Purchase,
+  day: Int,
+  good: Int,
+  bad: Int,
+}
+
+fn grade_name(grade: Grade) -> Str {
+  return match grade {
+    A => "A, keep"
+    B => "B, watch"
+    C => "C, replace"
+  }
+}
+
+fn of_supplier(all: List<Receipt>, name: Str) -> List<Receipt> {
+  var out: List<Receipt> = []
+  for receipt in all {
+    if receipt.purchase.supplier == name {
+      out = push(out, receipt)
+    }
+  }
+  return out
+}
+
+fn late(all: List<Receipt>) -> List<Receipt> {
+  var out: List<Receipt> = []
+  for receipt in all {
+    if receipt.day > receipt.purchase.arrives {
+      out = push(out, receipt)
+    }
+  }
+  return out
+}
+
+fn delay(receipt: Receipt) -> Int {
+  return max(0, receipt.day - receipt.purchase.arrives)
+}
+
+fn on_time(all: List<Receipt>) -> Int
+  doc "Deliveries on time, in percent."
+{
+  return if len(all) == 0 { 100 } else { 100 - maths.round_div(len(late(all)) * 100, len(all)) }
+}
+
+fn good_share(all: List<Receipt>) -> Int {
+  var good = 0
+  var units = 0
+  for receipt in all {
+    good = good + receipt.good
+    units = units + receipt.good + receipt.bad
+  }
+  return if units == 0 { 100 } else { maths.round_div(good * 100, units) }
+}
+
+fn missing(receipt: Receipt) -> Int {
+  return max(0, receipt.purchase.qty - receipt.good - receipt.bad)
+}
+
+fn score(all: List<Receipt>) -> Int
+  doc "Quality counts for 60 percent, being on time for 40."
+{
+  return (good_share(all) * 60 + on_time(all) * 40) / 100
+}
+
+fn grade(all: List<Receipt>) -> Grade {
+  let points = score(all)
+  return if points >= 90 { Grade.A } else if points >= 70 { Grade.B } else { Grade.C }
+}
+
+fn to_moves(receipt: Receipt) -> List<stock.Move>
+  doc "Only good units go on the shelf."
+{
+  return if receipt.good == 0 {
+    []
+  } else {
+    [
+      stock.Move {
+        code: receipt.purchase.code,
+        qty: receipt.good,
+        cause: stock.Cause.Received,
+        day: receipt.day,
+      },
+    ]
+  }
+}
+
+fn claim(receipt: Receipt, catalogue: List<items.Item>) -> Int
+  doc "Money we want back for bad and missing units."
+{
+  return match items.by_code(catalogue, receipt.purchase.code) {
+    Some(item) => (receipt.bad + missing(receipt)) * purchases.unit_cost(item)
+    None => 0
+  }
+}
+
+fn letter(receipt: Receipt, catalogue: List<items.Item>) -> Str {
+  let cents = claim(receipt, catalogue)
+  if cents == 0 {
+    return ""
+  }
+  return "To " + receipt.purchase.supplier + ": of " + str(receipt.purchase.qty) + " x " + items.name_of(catalogue, receipt.purchase.code) + ", " + str(receipt.bad) + " were bad and " + str(missing(receipt)) + " were missing. Please pay back " + fmt.money(cents) + "."
+}
+
+fn table(all: List<Receipt>, known: List<purchases.Supplier>) -> Str {
+  let columns = [
+    tables.text_column("Supplier", 10),
+    tables.number_column("On time", 8),
+    tables.number_column("Good", 6),
+    tables.text_column("Grade", 10),
+  ]
+  var rows: List<List<Str>> = []
+  for supplier in known {
+    let mine = of_supplier(all, supplier.name)
+    rows = push(
+      rows,
+      [
+        supplier.name,
+        str(on_time(mine)) + "%",
+        str(good_share(mine)) + "%",
+        grade_name(grade(mine)),
+      ],
+    )
+  }
+  return tables.draw(columns, rows)
+}
+
+fn sample() -> List<Receipt> {
+  return [
+    Receipt {
+      purchase: purchases.Purchase { supplier: "Steel", code: "P-200", qty: 100, arrives: 9500 },
+      day: 9500,
+      good: 100,
+      bad: 0,
+    },
+    Receipt {
+      purchase: purchases.Purchase { supplier: "Steel", code: "T-100", qty: 20, arrives: 9500 },
+      day: 9502,
+      good: 15,
+      bad: 3,
+    },
+    Receipt {
+      purchase: purchases.Purchase { supplier: "Quick", code: "C-300", qty: 5, arrives: 9503 },
+      day: 9502,
+      good: 5,
+      bad: 0,
+    },
+  ]
+}
+
+test "grades" {
+  let steel = of_supplier(sample(), "Steel")
+  assert on_time(steel) == 50
+  assert good_share(steel) == 97
+  assert grade(steel) == Grade.B
+  assert grade(of_supplier(sample(), "Quick")) == Grade.A
+  assert delay(sample()[1]) == 2
+  assert contains(table(sample(), samples.suppliers()), "B, watch")
+}
+
+test "claims" {
+  assert claim(sample()[1], samples.catalogue()) == 3750
+  assert letter(sample()[0], samples.catalogue()) == ""
+  assert contains(
+    letter(sample()[1], samples.catalogue()),
+    "3 were bad and 2 were missing. Please pay back 37.50.",
+  )
+  assert stock.on_hand(to_moves(sample()[1]), "T-100") == 15
+}

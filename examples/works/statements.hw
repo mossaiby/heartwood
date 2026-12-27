@@ -1,0 +1,98 @@
+// Profit and loss, and the balance sheet.
+fn profit(all: List<ledger.Entry>) -> Int {
+  return ledger.kind_total(all, accounts.Kind.Income) - ledger.kind_total(all, accounts.Kind.Expense)
+}
+
+fn is_balanced(all: List<ledger.Entry>) -> Bool
+  doc "Assets must equal debts, equity and this year's profit."
+{
+  let owed = ledger.kind_total(all, accounts.Kind.Debt) + ledger.kind_total(all, accounts.Kind.Equity)
+  return ledger.kind_total(all, accounts.Kind.Asset) == owed + profit(all)
+}
+
+fn columns() -> List<tables.Column> {
+  return [tables.text_column("Account", 20), tables.number_column("Amount", 14)]
+}
+
+fn section(all: List<ledger.Entry>, kind: accounts.Kind) -> List<List<Str>>
+  doc "The accounts of one kind that are not zero, and their total."
+{
+  var out: List<List<Str>> = []
+  for account in accounts.of_kind(accounts.chart(), kind) {
+    let amount = ledger.balance(all, account)
+    if amount != 0 {
+      out = push(out, [account.name, fmt.money(amount)])
+    }
+  }
+  return push(out, ["total " + accounts.kind_name(kind), fmt.money(ledger.kind_total(all, kind))])
+}
+
+fn income_statement(all: List<ledger.Entry>, month: periods.Month) -> Str {
+  let part = ledger.in_month(all, month)
+  let rows = concat(section(part, accounts.Kind.Income), section(part, accounts.Kind.Expense))
+  return periods.name(month) + "\n" + tables.draw(columns(), push(rows, ["profit", fmt.money(profit(part))]))
+}
+
+fn balance_sheet(all: List<ledger.Entry>, day: Int) -> Str {
+  let part = ledger.before(all, day + 1)
+  var rows: List<List<Str>> = []
+  for kind in [accounts.Kind.Asset, accounts.Kind.Debt, accounts.Kind.Equity] {
+    rows = concat(rows, section(part, kind))
+  }
+  return dates.show(day) + "\n" + tables.draw(columns(), push(rows, ["profit", fmt.money(profit(part))]))
+}
+
+fn margin(all: List<ledger.Entry>) -> Int
+  doc "Profit in percent of the income."
+{
+  return maths.round_div(profit(all) * 100, ledger.kind_total(all, accounts.Kind.Income))
+}
+
+fn monthly_profit(all: List<ledger.Entry>, from: periods.Month, count: Int) -> List<Int> {
+  var out: List<Int> = []
+  for i in range(0, count) {
+    out = push(out, profit(ledger.in_month(all, periods.plus(from, i))))
+  }
+  return out
+}
+
+fn close_year(all: List<ledger.Entry>, day: Int) -> List<ledger.Entry>
+  doc "Entries that move all income and expenses into the capital."
+{
+  var out: List<ledger.Entry> = []
+  for account in accounts.chart() {
+    let amount = ledger.balance(all, account)
+    if accounts.is_yearly(account.kind) && amount != 0 {
+      let up = accounts.grows_with_debit(account.kind) == (amount > 0)
+      let from = if up { account.number } else { accounts.CAPITAL }
+      let to = if up { accounts.CAPITAL } else { account.number }
+      out = push(out, ledger.entry(day, to, from, abs(amount), "close " + account.name))
+    }
+  }
+  return out
+}
+
+fn sample() -> List<ledger.Entry> {
+  return concat(ledger.sample(), journal.of_invoice(samples.invoice()))
+}
+
+test "profit" {
+  assert profit(sample()) == -74912
+  assert is_balanced(sample())
+  assert monthly_profit(sample(), periods.of_day(9501), 2) == [5088, -80000]
+  assert margin([]) == 0
+}
+
+test "the balance sheet" {
+  let rows = split(balance_sheet(sample(), 9530), "\n")
+  assert rows[0] == "2026-02-03"
+  assert rows[3] == "bank                        7700.00"
+  assert contains(income_statement(sample(), periods.of_day(9501)), "January 2026")
+}
+
+test "closing the year" {
+  let all = concat(sample(), close_year(sample(), 9861))
+  assert profit(all) == 0
+  assert is_balanced(all)
+  assert ledger.balance_of(all, accounts.CAPITAL) == 1000000 - 74912
+}

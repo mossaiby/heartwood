@@ -1,0 +1,124 @@
+// Mails that wait to be sent.
+enum State {
+  Queued,
+  Sent(Int),
+  Failed(Int),
+}
+
+record Message {
+  to: Str,
+  subject: Str,
+  body: Str,
+  state: State,
+}
+
+const MAX_TRIES: Int = 3
+
+fn create(to: Str, subject: Str, body: Str) -> Message {
+  return Message { to: to, subject: subject, body: body, state: State.Queued }
+}
+
+fn state_name(state: State) -> Str {
+  return match state {
+    Queued => "waiting"
+    Sent(day) => "sent on " + dates.show(day)
+    Failed(count) => "failed " + fmt.plural(count, "time")
+  }
+}
+
+fn is_waiting(message: Message) -> Bool {
+  return match message.state {
+    Queued => true
+    Failed(count) => count < MAX_TRIES
+    Sent(_) => false
+  }
+}
+
+fn waiting(all: List<Message>) -> List<Message> {
+  var out: List<Message> = []
+  for message in all {
+    if is_waiting(message) {
+      out = push(out, message)
+    }
+  }
+  return out
+}
+
+fn fill(template: Str, names: List<Str>, values: List<Str>) -> Str
+  doc "Replace every {name} by its value."
+{
+  var out = template
+  for i in range(0, min(len(names), len(values))) {
+    out = join(split(out, "{" + names[i] + "}"), values[i])
+  }
+  return out
+}
+
+fn for_invoice(invoice: invoices.Invoice, customer: customers.Customer, contact: contacts.Contact) -> Message {
+  return create(
+    contact.mail,
+    "Invoice " + str(invoice.number),
+    contacts.greeting(contact) + ",\n\n" + invoices.text(invoice, customer),
+  )
+}
+
+fn for_shipping(order: orders.Order, contact: contacts.Contact, number: Str) -> Message {
+  let body = fill(
+    "{hello},\n\nyour order {order} is on its way. The number of the parcel is {number}.",
+    ["hello", "order", "number"],
+    [contacts.greeting(contact), str(order.id), number],
+  )
+  return create(contact.mail, "Your order " + str(order.id), body)
+}
+
+fn deliver(message: Message, day: Int) -> Message uses { Out }
+  doc "Our mail server is the console. Messages without a valid address fail."
+{
+  var out = message
+  if contacts.is_mail(message.to) {
+    print("to " + message.to + ": " + message.subject)
+    out.state = State.Sent(day)
+  } else {
+    let before = match message.state {
+      Failed(count) => count
+      _ => 0
+    }
+    out.state = State.Failed(before + 1)
+  }
+  return out
+}
+
+fn deliver_all(all: List<Message>, day: Int) -> List<Message> uses { Out } {
+  var out: List<Message> = []
+  for message in all {
+    if is_waiting(message) {
+      out = push(out, deliver(message, day))
+    } else {
+      out = push(out, message)
+    }
+  }
+  return out
+}
+
+fn summary(all: List<Message>) -> Str {
+  return fmt.plural(len(all), "message") + ", " + str(len(waiting(all))) + " waiting"
+}
+
+test "messages" {
+  let luc = contacts.sample()[0]
+  let uta = contacts.sample()[1]
+  let first = deliver_all(
+    [
+      for_shipping(samples.order(), luc, "C1014"),
+      for_invoice(samples.invoice(), samples.people()[2], uta),
+    ],
+    9501,
+  )
+  assert printed() == "to luc@example.com: Your order 1\n"
+  assert first[0].state == State.Sent(9501)
+  assert summary(first) == "2 messages, 1 waiting"
+  let last = deliver_all(deliver_all(first, 9502), 9503)
+  assert state_name(last[1].state) == "failed 3 times"
+  assert waiting(last) == []
+  assert contains(first[0].body, "Bonjour Luc,\n\nyour order 1 is on its way.")
+}

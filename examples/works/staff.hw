@@ -1,0 +1,208 @@
+// The people who work here.
+enum Role {
+  Worker,
+  Driver,
+  Clerk,
+  // leads a team, with the allowance in cents per month
+  Lead(Int),
+  Trainee,
+}
+
+enum Pay {
+  // cents per hour
+  Hourly(Int),
+  // cents per month
+  Monthly(Int),
+}
+
+record Employee {
+  id: Int,
+  name: Str,
+  role: Role,
+  pay: Pay,
+  // cost centre
+  center: Int,
+  // minutes per week
+  week: Int,
+  since: Int,
+  left: Option<Int>,
+}
+
+fn role_name(role: Role) -> Str {
+  return match role {
+    Worker => "worker"
+    Driver => "driver"
+    Clerk => "clerk"
+    Lead(_) => "team lead"
+    Trainee => "trainee"
+  }
+}
+
+fn allowance(role: Role) -> Int {
+  return match role {
+    Lead(cents) => cents
+    _ => 0
+  }
+}
+
+fn may_drive(role: Role) -> Bool {
+  return match role {
+    Driver => true
+    Lead(_) => true
+    Worker => false
+    Clerk => false
+    Trainee => false
+  }
+}
+
+fn vacation_days(employee: Employee, day: Int) -> Int
+  doc "Days of paid leave a year. Trainees get more, and so does long service."
+{
+  let base = match employee.role {
+    Trainee => 30
+    _ => 27
+  }
+  return base + min(3, years(employee, day) / 5)
+}
+
+fn years(employee: Employee, day: Int) -> Int
+  doc "Full years of service."
+{
+  return periods.between(periods.of_day(employee.since), periods.of_day(day)) / 12
+}
+
+fn is_employed(employee: Employee, day: Int) -> Bool {
+  let gone = match employee.left {
+    Some(last) => day > last
+    None => false
+  }
+  return day >= employee.since && !gone
+}
+
+fn by_id(all: List<Employee>, id: Int) -> Option<Employee> {
+  for employee in all {
+    if employee.id == id {
+      return Some(employee)
+    }
+  }
+  return None
+}
+
+fn on_day(all: List<Employee>, day: Int) -> List<Employee> {
+  var out: List<Employee> = []
+  for employee in all {
+    if is_employed(employee, day) {
+      out = push(out, employee)
+    }
+  }
+  return out
+}
+
+fn in_center(all: List<Employee>, center: Int) -> List<Employee> {
+  var out: List<Employee> = []
+  for employee in all {
+    if employee.center == center {
+      out = push(out, employee)
+    }
+  }
+  return out
+}
+
+fn drivers(all: List<Employee>, day: Int) -> List<Employee> {
+  var out: List<Employee> = []
+  for employee in all {
+    if is_employed(employee, day) && may_drive(employee.role) {
+      out = push(out, employee)
+    }
+  }
+  return out
+}
+
+fn name_of(all: List<Employee>, id: Int) -> Str {
+  return match by_id(all, id) {
+    Some(employee) => employee.name
+    None => "employee " + str(id)
+  }
+}
+
+fn hourly_cost(employee: Employee) -> Int
+  doc "What an hour costs us, with 21 percent on top for insurance."
+{
+  // a month has 4.33 weeks
+  let plain = match employee.pay {
+    Hourly(cents) => cents
+    Monthly(cents) => if employee.week == 0 { 0 } else { maths.round_div(cents * 6000, employee.week * 433) }
+  }
+  return maths.share(plain, 121)
+}
+
+fn leave_company(employee: Employee, last: Int) -> Employee {
+  var out = employee
+  out.left = Some(last)
+  return out
+}
+
+fn badge(employee: Employee) -> Str {
+  return words.initials(employee.name) + "-" + fmt.two_digits(employee.id) + " " + role_name(employee.role)
+}
+
+fn sample() -> List<Employee> {
+  return [
+    Employee {
+      id: 1,
+      name: "Mia Stone",
+      role: Role.Lead(30000),
+      pay: Pay.Monthly(420000),
+      center: 10,
+      week: 2400,
+      since: 7300,
+      left: None,
+    },
+    Employee {
+      id: 2,
+      name: "Tom Reed",
+      role: Role.Worker,
+      pay: Pay.Hourly(1800),
+      center: 10,
+      week: 2400,
+      since: 9200,
+      left: None,
+    },
+    Employee {
+      id: 3,
+      name: "Eva Lund",
+      role: Role.Driver,
+      pay: Pay.Hourly(1700),
+      center: 20,
+      week: 1800,
+      since: 9400,
+      left: None,
+    },
+    Employee {
+      id: 4,
+      name: "Jan Falk",
+      role: Role.Trainee,
+      pay: Pay.Monthly(110000),
+      center: 20,
+      week: 2400,
+      since: 9400,
+      left: Some(9520),
+    },
+  ]
+}
+
+test "service" {
+  let all = sample()
+  assert years(all[0], 9500) == 6
+  assert vacation_days(all[0], 9500) == 28
+  assert vacation_days(all[3], 9500) == 30
+  assert len(on_day(all, 9521)) == 3
+  assert len(drivers(all, 9500)) == 2
+}
+
+test "cost of an hour" {
+  assert hourly_cost(sample()[1]) == 2178
+  assert hourly_cost(sample()[0]) == 2934
+  assert badge(sample()[0]) == "MS-01 team lead"
+  assert name_of(sample(), 7) == "employee 7"
+}

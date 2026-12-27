@@ -1,0 +1,214 @@
+// Customers who are not happy.
+enum Topic {
+  Late,
+  Damaged,
+  Billing,
+  Behaviour,
+}
+
+enum State {
+  New,
+  Assigned(Int),
+  Solved(Int),
+  Closed,
+}
+
+record Complaint {
+  id: Int,
+  customer: Int,
+  order: Int,
+  topic: Topic,
+  day: Int,
+  state: State,
+  text: Str,
+}
+
+fn topic_name(topic: Topic) -> Str {
+  return match topic {
+    Late => "late delivery"
+    Damaged => "damaged goods"
+    Billing => "wrong bill"
+    Behaviour => "behaviour"
+  }
+}
+
+fn days_to_answer(topic: Topic, tier: customers.Tier) -> Int
+  doc "Working days. Gold customers wait half as long."
+{
+  let normal = match topic {
+    Late => 2
+    Damaged => 4
+    Billing => 6
+    Behaviour => 8
+  }
+  return if tier == customers.Tier.Gold { normal / 2 } else { normal }
+}
+
+fn is_open(complaint: Complaint) -> Bool {
+  return match complaint.state {
+    New => true
+    Assigned(_) => true
+    Solved(_) => false
+    Closed => false
+  }
+}
+
+fn deadline(complaint: Complaint, people: List<customers.Customer>) -> Int {
+  let tier = match customers.by_id(people, complaint.customer) {
+    Some(customer) => customer.tier
+    None => customers.Tier.Basic
+  }
+  return dates.add_workdays(complaint.day, days_to_answer(complaint.topic, tier))
+}
+
+fn is_overdue(complaint: Complaint, people: List<customers.Customer>, today: Int) -> Bool {
+  return is_open(complaint) && today > deadline(complaint, people)
+}
+
+fn open(all: List<Complaint>) -> List<Complaint> {
+  var out: List<Complaint> = []
+  for complaint in all {
+    if is_open(complaint) {
+      out = push(out, complaint)
+    }
+  }
+  return out
+}
+
+fn of_customer(all: List<Complaint>, customer: Int) -> List<Complaint> {
+  var out: List<Complaint> = []
+  for complaint in all {
+    if complaint.customer == customer {
+      out = push(out, complaint)
+    }
+  }
+  return out
+}
+
+fn about(all: List<Complaint>, topic: Topic) -> Int {
+  var count = 0
+  for complaint in all {
+    if complaint.topic == topic {
+      count = count + 1
+    }
+  }
+  return count
+}
+
+fn load_of(all: List<Complaint>, employee: Int) -> Int {
+  var count = 0
+  for complaint in all {
+    if complaint.state == State.Assigned(employee) {
+      count = count + 1
+    }
+  }
+  return count
+}
+
+fn assign(all: List<Complaint>, clerks: List<Int>) -> List<Complaint>
+  doc "Give every new complaint to the clerk with the fewest."
+{
+  var out = all
+  if len(clerks) == 0 {
+    return out
+  }
+  for i in range(0, len(out)) {
+    if out[i].state == State.New {
+      var who = clerks[0]
+      for clerk in clerks {
+        if load_of(out, clerk) < load_of(out, who) {
+          who = clerk
+        }
+      }
+      out[i].state = State.Assigned(who)
+    }
+  }
+  return out
+}
+
+fn solve(complaint: Complaint, day: Int) -> Complaint {
+  var out = complaint
+  if is_open(complaint) {
+    out.state = State.Solved(day)
+  }
+  return out
+}
+
+fn average_days(all: List<Complaint>) -> Int {
+  var numbers: List<Int> = []
+  for complaint in all {
+    match complaint.state {
+      Solved(day) => {
+        numbers = push(numbers, day - complaint.day)
+      }
+      _ => {
+      }
+    }
+  }
+  return maths.average(numbers)
+}
+
+fn gift(complaint: Complaint, order: orders.Order, customer: customers.Customer, catalogue: List<items.Item>) -> Int
+  doc "What we offer to make up for it: 10 percent for damaged goods, 5 for late ones."
+{
+  return match complaint.topic {
+    Damaged => maths.share(orders.net(order, customer, catalogue), 10)
+    Late => maths.share(orders.net(order, customer, catalogue), 5)
+    _ => 0
+  }
+}
+
+fn report(all: List<Complaint>, people: List<customers.Customer>, today: Int) -> List<Str> {
+  var out: List<Str> = []
+  for complaint in all {
+    if is_overdue(complaint, people, today) {
+      out = push(
+        out,
+        customers.name_of(people, complaint.customer) + ", " + topic_name(complaint.topic) + ", since " + dates.show(deadline(complaint, people)),
+      )
+    }
+  }
+  return out
+}
+
+fn sample() -> List<Complaint> {
+  return [
+    Complaint {
+      id: 1,
+      customer: 3,
+      order: 1,
+      topic: Topic.Damaged,
+      day: 9501,
+      state: State.New,
+      text: "a bent hammer",
+    },
+    Complaint {
+      id: 2,
+      customer: 2,
+      order: 2,
+      topic: Topic.Late,
+      day: 9500,
+      state: State.Assigned(1),
+      text: "where is it?",
+    },
+    Complaint {
+      id: 3,
+      customer: 2,
+      order: 2,
+      topic: Topic.Billing,
+      day: 9490,
+      state: State.Solved(9494),
+      text: "19 percent?",
+    },
+  ]
+}
+
+test "complaints" {
+  assert deadline(sample()[0], samples.people()) == 9503
+  assert report(sample(), samples.people(), 9504) == ["Cleo, damaged goods, since 2026-01-07", "Ben, late delivery, since 2026-01-06"]
+  assert assign(sample(), [1, 2])[0].state == State.Assigned(2)
+  assert average_days(sample()) == 4
+  assert gift(sample()[0], samples.order(), samples.people()[2], samples.catalogue()) == 396
+  assert about(sample(), Topic.Late) == 1
+  assert !is_open(solve(sample()[1], 9502))
+}

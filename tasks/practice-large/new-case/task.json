@@ -1,0 +1,52 @@
+{
+  "type": 6,
+  "size": "large",
+  "program": "examples/works",
+  "checks": [
+    {
+      "exists": "items.Category.Garden"
+    }
+  ],
+  "solution": [
+    {
+      "file": "items.hw",
+      "old": "  Book,\n}",
+      "new": "  Book,\n  Garden,\n}"
+    },
+    {
+      "file": "items.hw",
+      "old": "    Book => \"books\"\n",
+      "new": "    Book => \"books\"\n    Garden => \"garden\"\n"
+    },
+    {
+      "file": "prices.hw",
+      "old": "    Book => []\n",
+      "new": "    Book => []\n    Garden => [Break { from: 20, percent: 10 }]\n"
+    },
+    {
+      "file": "prices.hw",
+      "old": "    Book => BOOK_TAX\n",
+      "new": "    Book => BOOK_TAX\n    Garden => BOOK_TAX\n"
+    },
+    {
+      "file": "customs.hw",
+      "old": "    Book => \"4901\"\n",
+      "new": "    Book => \"4901\"\n    Garden => \"0602\"\n"
+    },
+    {
+      "file": "customs.hw",
+      "old": "    Book => 0\n",
+      "new": "    Book => 0\n    Garden => 8\n"
+    },
+    {
+      "file": "waste.hw",
+      "old": "    Book => Kind.Paper\n",
+      "new": "    Book => Kind.Paper\n    Garden => Kind.Rest\n"
+    },
+    {
+      "file": "bins.hw",
+      "old": "      Part => Zone.Fast\n",
+      "new": "      Part => Zone.Fast\n      Garden => Zone.Fast\n"
+    }
+  ]
+}

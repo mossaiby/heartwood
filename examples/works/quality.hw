@@ -1,0 +1,173 @@
+// Checks of finished goods.
+enum Defect {
+  Scratch,
+  Size,
+  Crack,
+  Missing(Str),
+}
+
+enum Verdict {
+  Pass,
+  Rework,
+  Scrap,
+}
+
+record Check {
+  order: Int,
+  sample: Int,
+  defects: List<Defect>,
+  inspector: Int,
+  day: Int,
+}
+
+fn weight(defect: Defect) -> Int
+  doc "How serious a defect is."
+{
+  return match defect {
+    Scratch => 1
+    Size => 4
+    Crack => 10
+    Missing(_) => 6
+  }
+}
+
+fn defect_name(defect: Defect) -> Str {
+  return match defect {
+    Scratch => "scratch"
+    Size => "wrong size"
+    Crack => "crack"
+    Missing(what) => "missing " + what
+  }
+}
+
+fn points(check: Check) -> Int {
+  var sum = 0
+  for defect in check.defects {
+    sum = sum + weight(defect)
+  }
+  return sum
+}
+
+fn verdict(check: Check) -> Verdict
+  doc "A crack always means scrap. Otherwise up to one point for ten units is fine."
+{
+  if contains(check.defects, Defect.Crack) {
+    return Verdict.Scrap
+  }
+  return if points(check) * 10 <= check.sample { Verdict.Pass } else { Verdict.Rework }
+}
+
+fn verdict_name(result: Verdict) -> Str {
+  return match result {
+    Pass => "passed"
+    Rework => "needs rework"
+    Scrap => "scrap"
+  }
+}
+
+fn sample_size(count: Int) -> Int
+  doc "How many units to check: all of up to 5, then a tenth, at least 5."
+{
+  return if count <= 5 { count } else { max(5, maths.ceil_div(count, 10)) }
+}
+
+fn for_order(all: List<Check>, order: Int) -> List<Check> {
+  var out: List<Check> = []
+  for check in all {
+    if check.order == order {
+      out = push(out, check)
+    }
+  }
+  return out
+}
+
+fn failed(all: List<Check>) -> List<Check> {
+  var out: List<Check> = []
+  for check in all {
+    if verdict(check) != Verdict.Pass {
+      out = push(out, check)
+    }
+  }
+  return out
+}
+
+fn defect_rate(all: List<Check>) -> Int
+  doc "Defects for 1000 checked units."
+{
+  var units = 0
+  var found = 0
+  for check in all {
+    units = units + check.sample
+    found = found + len(check.defects)
+  }
+  return maths.round_div(found * 1000, units)
+}
+
+fn most_common(all: List<Check>) -> Str {
+  var names: List<Str> = []
+  for check in all {
+    for defect in check.defects {
+      names = push(names, defect_name(defect))
+    }
+  }
+  var best = "none"
+  var most = 0
+  for name in names {
+    var count = 0
+    for other in names {
+      if other == name {
+        count = count + 1
+      }
+    }
+    if count > most {
+      most = count
+      best = name
+    }
+  }
+  return best
+}
+
+fn may_ship(all: List<Check>, order: Int) -> Bool
+  doc "An order needs at least one check, and the last one must have passed."
+{
+  let mine = for_order(all, order)
+  return len(mine) > 0 && verdict(mine[len(mine) - 1]) == Verdict.Pass
+}
+
+fn certificate(check: Check, order: workorders.WorkOrder, people: List<staff.Employee>) -> Str {
+  var found: List<Str> = []
+  for defect in check.defects {
+    found = push(found, defect_name(defect))
+  }
+  return "Work order " + str(order.id) + ", " + order.code + ": " + str(check.sample) + " of " + str(order.count) + " checked on " + dates.show(check.day) + " by " + staff.name_of(people, check.inspector) + ". Found " + words.list_text(found) + ". Result: " + verdict_name(verdict(check)) + "."
+}
+
+fn sample() -> List<Check> {
+  return [
+    Check {
+      order: 3,
+      sample: 5,
+      defects: [Defect.Scratch, Defect.Missing("bolt")],
+      inspector: 1,
+      day: 9495,
+    },
+    Check { order: 3, sample: 10, defects: [Defect.Scratch], inspector: 1, day: 9496 },
+    Check { order: 4, sample: 50, defects: [Defect.Crack], inspector: 2, day: 9497 },
+  ]
+}
+
+test "verdicts" {
+  assert verdict(sample()[0]) == Verdict.Rework
+  assert verdict(sample()[1]) == Verdict.Pass
+  assert verdict(sample()[2]) == Verdict.Scrap
+  assert may_ship(sample(), 3)
+  assert !may_ship(sample(), 4) && !may_ship(sample(), 5)
+}
+
+test "quality figures" {
+  assert defect_rate(sample()) == 62
+  assert most_common(sample()) == "scratch"
+  assert sample_size(120) == 12
+  assert len(failed(sample())) == 2
+  assert certificate(sample()[0], workorders.sample()[2], staff.sample()) == "Work order 3, F-800: 5 of 5 checked on 2025-12-30 by Mia Stone. Found scratch and missing bolt. Result: needs rework."
+}

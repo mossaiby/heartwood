@@ -1,0 +1,136 @@
+// Things we own for more than a year.
+enum Method {
+  // the same amount every month, for a number of months
+  Straight(Int),
+  // a percentage of the rest every year
+  Falling(Int),
+  // land and art do not lose value
+  Never,
+}
+
+record Asset {
+  id: Int,
+  name: Str,
+  price: Int,
+  bought: Int,
+  method: Method,
+}
+
+fn method_name(method: Method) -> Str {
+  return match method {
+    Straight(months) => "over " + fmt.plural(months, "month")
+    Falling(percent) => str(percent) + "% a year"
+    Never => "none"
+  }
+}
+
+fn age(asset: Asset, month: periods.Month) -> Int
+  doc "Full months since the asset was bought."
+{
+  return max(0, periods.between(periods.of_day(asset.bought), month))
+}
+
+fn book_value(asset: Asset, month: periods.Month) -> Int
+  doc "What the asset is worth in our books at the start of a month."
+{
+  let months = age(asset, month)
+  return match asset.method {
+    Straight(life) => if months >= life { 0 } else { asset.price - asset.price * months / life }
+    Falling(percent) => after_years(asset.price, percent, months / 12)
+    Never => asset.price
+  }
+}
+
+fn after_years(price: Int, percent: Int, years: Int) -> Int {
+  var left = price
+  for _i in range(0, years) {
+    left = left - maths.share(left, percent)
+  }
+  return left
+}
+
+fn loss_in(asset: Asset, month: periods.Month) -> Int
+  doc "Depreciation in one month."
+{
+  return book_value(asset, month) - book_value(asset, periods.next(month))
+}
+
+fn by_id(all: List<Asset>, id: Int) -> Option<Asset> {
+  for asset in all {
+    if asset.id == id {
+      return Some(asset)
+    }
+  }
+  return None
+}
+
+fn total_value(all: List<Asset>, month: periods.Month) -> Int {
+  var sum = 0
+  for asset in all {
+    sum = sum + book_value(asset, month)
+  }
+  return sum
+}
+
+fn total_loss(all: List<Asset>, month: periods.Month) -> Int {
+  var sum = 0
+  for asset in all {
+    sum = sum + loss_in(asset, month)
+  }
+  return sum
+}
+
+fn bookings(all: List<Asset>, month: periods.Month) -> List<ledger.Entry> {
+  var out: List<ledger.Entry> = []
+  for asset in all {
+    if loss_in(asset, month) > 0 {
+      out = push(
+        out,
+        ledger.entry(
+          periods.last_day(month),
+          accounts.DEPRECIATION,
+          accounts.MACHINES,
+          loss_in(asset, month),
+          asset.name,
+        ),
+      )
+    }
+  }
+  return out
+}
+
+fn list(all: List<Asset>, month: periods.Month) -> Str {
+  let columns = [
+    tables.text_column("Asset", 12),
+    tables.text_column("Loses", 15),
+    tables.number_column("Value", 12),
+  ]
+  var rows: List<List<Str>> = []
+  for asset in all {
+    rows = push(rows, [asset.name, method_name(asset.method), fmt.money(book_value(asset, month))])
+  }
+  return tables.draw(columns, rows)
+}
+
+fn sample() -> List<Asset> {
+  return [
+    Asset { id: 1, name: "lathe", price: 1200000, bought: 9501, method: Method.Straight(60) },
+    Asset { id: 2, name: "van", price: 3000000, bought: 9136, method: Method.Falling(20) },
+    Asset { id: 3, name: "yard", price: 5000000, bought: 9000, method: Method.Never },
+  ]
+}
+
+test "value over time" {
+  let month = periods.Month { year: 2026, month: 7 }
+  assert book_value(sample()[0], month) == 1080000
+  assert book_value(sample()[1], month) == 2400000
+  assert book_value(sample()[2], month) == 5000000
+  assert loss_in(sample()[0], month) == 20000
+  assert book_value(sample()[0], periods.plus(month, 100)) == 0
+}
+
+test "depreciation is booked" {
+  let all = bookings(sample(), periods.Month { year: 2026, month: 3 })
+  assert ledger.balance_of(all, accounts.DEPRECIATION) == 20000
+  assert contains(list(sample(), periods.Month { year: 2026, month: 3 }), "over 60 months")
+}

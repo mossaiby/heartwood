@@ -1,0 +1,14 @@
+test "groups of digits" {
+  assert fmt.money(123456789, ",") == "1,234,567.89"
+  assert fmt.money(-100000, " ") == "-1 000.00"
+  assert fmt.money(99999, ",") == "999.99"
+  assert fmt.money(5, ",") == "0.05"
+  assert fmt.money(123456789, "") == "1234567.89"
+}
+
+test "the callers still work" {
+  assert risks.plan_text(risks.Plan.Insure(40000000)) == "insured up to 400000.00"
+  assert costing.make_or_buy(costing.sample(), 4000) == "buy, saves 5.70"
+  assert campaigns.offer_text(campaigns.Offer.Voucher(500, 400000)) == "5.00 off above 4000.00"
+  assert contains(payroll.text(payroll.make(staff.sample()[0], [], periods.of_day(9501)), "Mia"), "4200.00")
+}

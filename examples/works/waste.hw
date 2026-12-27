@@ -1,0 +1,188 @@
+// What is thrown away, and what that costs.
+enum Kind {
+  Metal,
+  Paper,
+  Chemical,
+  Rest,
+}
+
+record Load {
+  kind: Kind,
+  grams: Int,
+  day: Int,
+  center: Int,
+}
+
+fn kind_name(kind: Kind) -> Str {
+  return match kind {
+    Metal => "metal"
+    Paper => "paper"
+    Chemical => "chemicals"
+    Rest => "other waste"
+  }
+}
+
+fn kind_of(category: items.Category) -> Kind {
+  return match category {
+    Tool => Kind.Metal
+    Part => Kind.Metal
+    Paint => Kind.Chemical
+    Book => Kind.Paper
+  }
+}
+
+fn price(kind: Kind) -> Int
+  doc "Cents for one kilogram. Metal and paper bring money."
+{
+  return match kind {
+    Metal => -40
+    Paper => -5
+    Chemical => 180
+    Rest => 30
+  }
+}
+
+fn cost(load: Load) -> Int {
+  return maths.round_div(load.grams * price(load.kind), 1000)
+}
+
+fn in_month(all: List<Load>, month: periods.Month) -> List<Load> {
+  var out: List<Load> = []
+  for load in all {
+    if periods.contains_day(month, load.day) {
+      out = push(out, load)
+    }
+  }
+  return out
+}
+
+fn of_kind(all: List<Load>, kind: Kind) -> List<Load> {
+  var out: List<Load> = []
+  for load in all {
+    if load.kind == kind {
+      out = push(out, load)
+    }
+  }
+  return out
+}
+
+fn total_cost(all: List<Load>) -> Int {
+  var sum = 0
+  for load in all {
+    sum = sum + cost(load)
+  }
+  return sum
+}
+
+fn grams(all: List<Load>) -> Int {
+  var sum = 0
+  for load in all {
+    sum = sum + load.grams
+  }
+  return sum
+}
+
+fn recycled(all: List<Load>) -> Int
+  doc "Metal and paper in percent of everything."
+{
+  return maths.round_div((grams(of_kind(all, Kind.Metal)) + grams(of_kind(all, Kind.Paper))) * 100, grams(all))
+}
+
+fn from_batches(all: List<batches.Batch>, catalogue: List<items.Item>, today: Int) -> List<Load>
+  doc "Expired goods have to go."
+{
+  var out: List<Load> = []
+  for batch in all {
+    if batch.qty > 0 && batches.is_expired(batch, today) {
+      match items.by_code(catalogue, batch.code) {
+        None => {
+        }
+        Some(item) => {
+          out = push(
+            out,
+            Load {
+              kind: kind_of(item.category),
+              grams: batch.qty * item.weight,
+              day: today,
+              center: 0,
+            },
+          )
+        }
+      }
+    }
+  }
+  return out
+}
+
+fn bookings(all: List<Load>) -> List<ledger.Entry> {
+  var out: List<ledger.Entry> = []
+  for load in all {
+    let cents = cost(load)
+    if cents > 0 {
+      out = push(
+        out,
+        ledger.at_center(
+          ledger.entry(load.day, accounts.WASTE, accounts.PAYABLES, cents, kind_name(load.kind)),
+          load.center,
+        ),
+      )
+    }
+    if cents < 0 {
+      out = push(
+        out,
+        ledger.at_center(
+          ledger.entry(load.day, accounts.BANK, accounts.WASTE, -cents, kind_name(load.kind)),
+          load.center,
+        ),
+      )
+    }
+  }
+  return out
+}
+
+fn needs_permit(all: List<Load>, month: periods.Month) -> Bool
+  doc "More than 20 kg of chemicals in a month need a permit."
+{
+  return grams(of_kind(in_month(all, month), Kind.Chemical)) > 20000
+}
+
+fn report(all: List<Load>, month: periods.Month) -> Str {
+  let columns = [
+    tables.text_column("Waste", 12),
+    tables.number_column("Weight", 10),
+    tables.number_column("Cost", 9),
+  ]
+  var rows: List<List<Str>> = []
+  let mine = in_month(all, month)
+  for kind in [Kind.Metal, Kind.Paper, Kind.Chemical, Kind.Rest] {
+    let part = of_kind(mine, kind)
+    if len(part) > 0 {
+      rows = push(rows, [kind_name(kind), str(grams(part) / 1000) + " kg", fmt.money(total_cost(part))])
+    }
+  }
+  return "Waste in " + periods.name(month) + "\n" + tables.draw(columns, rows)
+}
+
+fn sample() -> List<Load> {
+  return [
+    Load { kind: Kind.Metal, grams: 50000, day: 9501, center: 10 },
+    Load { kind: Kind.Chemical, grams: 21000, day: 9502, center: 10 },
+    Load { kind: Kind.Rest, grams: 29000, day: 9503, center: 20 },
+  ]
+}
+
+test "waste" {
+  let month = periods.of_day(9501)
+  assert total_cost(sample()) == 2650
+  assert recycled(sample()) == 50
+  assert needs_permit(sample(), month)
+  assert ledger.balance_of(bookings(sample()), accounts.WASTE) == 2650
+  assert contains(report(sample(), month), "chemicals         21 kg     37.80")
+}
+
+test "expired goods" {
+  let old = from_batches(batches.sample(), samples.catalogue(), 9521)
+  assert len(old) == 1
+  assert old[0].kind == Kind.Chemical
+  assert from_batches(batches.sample(), samples.catalogue(), 9520) == []
+}

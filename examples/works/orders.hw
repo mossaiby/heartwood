@@ -1,0 +1,207 @@
+// Orders and how they move through the depot.
+enum Status {
+  Open,
+  // all goods are reserved
+  Ready,
+  // with the tracking number
+  Sent(Str),
+  // with the reason
+  Cancelled(Str),
+}
+
+record Line {
+  code: Str,
+  qty: Int,
+}
+
+record Order {
+  id: Int,
+  customer: Int,
+  day: Int,
+  lines: List<Line>,
+  status: Status,
+}
+
+fn status_name(status: Status) -> Str {
+  return match status {
+    Open => "open"
+    Ready => "ready"
+    Sent(tracking) => "sent as " + tracking
+    Cancelled(reason) => "cancelled: " + reason
+  }
+}
+
+fn is_active(status: Status) -> Bool
+  doc "Whether there is still work to do."
+{
+  return match status {
+    Open => true
+    Ready => true
+    Sent(_) => false
+    Cancelled(_) => false
+  }
+}
+
+fn can_change(order: Order) -> Bool {
+  return order.status == Status.Open
+}
+
+fn units(order: Order) -> Int {
+  var sum = 0
+  for line in order.lines {
+    sum = sum + line.qty
+  }
+  return sum
+}
+
+fn line_total(line: Line, catalogue: List<items.Item>) -> Int {
+  return match items.by_code(catalogue, line.code) {
+    Some(item) => prices.line_price(item, line.qty)
+    None => 0
+  }
+}
+
+fn subtotal(order: Order, catalogue: List<items.Item>) -> Int
+  doc "All lines with quantity discounts, in cents."
+{
+  var sum = 0
+  for line in order.lines {
+    sum = sum + line_total(line, catalogue)
+  }
+  return sum
+}
+
+fn net(order: Order, customer: customers.Customer, catalogue: List<items.Item>) -> Int
+  doc "The subtotal less the discount of the customer's tier."
+{
+  return prices.less(subtotal(order, catalogue), prices.tier_percent(customer.tier))
+}
+
+fn weight(order: Order, catalogue: List<items.Item>) -> Int
+  doc "In grams, without packaging."
+{
+  var sum = 0
+  for line in order.lines {
+    sum = sum + line.qty * items.weight_of(catalogue, line.code)
+  }
+  return sum
+}
+
+fn add_line(order: Order, code: Str, qty: Int) -> Order
+  doc "Add goods to an order. More of the same item goes on the same line."
+{
+  var out = order
+  for i in range(0, len(order.lines)) {
+    if order.lines[i].code == code {
+      out.lines[i].qty = order.lines[i].qty + qty
+      return out
+    }
+  }
+  out.lines = push(order.lines, Line { code: code, qty: qty })
+  return out
+}
+
+fn problems(order: Order, catalogue: List<items.Item>) -> List<Str>
+  doc "Why an order cannot be accepted. Empty if it is fine."
+{
+  var out: List<Str> = []
+  if len(order.lines) == 0 {
+    out = push(out, "the order is empty")
+  }
+  for line in order.lines {
+    if line.qty < 1 {
+      out = push(out, line.code + ": the quantity must be positive")
+    }
+    if items.by_code(catalogue, line.code) == None {
+      out = push(out, line.code + ": unknown item")
+    }
+  }
+  return out
+}
+
+fn reserve_all(order: Order, levels: List<stock.Level>) -> Option<List<stock.Level>>
+  doc "Reserve the goods for every line, or nothing at all."
+{
+  var now_left = levels
+  for line in order.lines {
+    match stock.reserve(now_left, line.code, line.qty) {
+      None => {
+        return None
+      }
+      Some(next) => {
+        now_left = next
+      }
+    }
+  }
+  return Some(now_left)
+}
+
+fn cancel(order: Order, reason: Str) -> Order
+  doc "Cancel an order, unless it has been sent already."
+{
+  var out = order
+  if is_active(order.status) {
+    out.status = Status.Cancelled(reason)
+  }
+  return out
+}
+
+fn of_customer(all: List<Order>, customer: Int) -> List<Order> {
+  var out: List<Order> = []
+  for order in all {
+    if order.customer == customer {
+      out = push(out, order)
+    }
+  }
+  return out
+}
+
+fn is_late(order: Order, today: Int) -> Bool
+  doc "Orders should be sent within three working days."
+{
+  return is_active(order.status) && today > dates.add_workdays(order.day, 3)
+}
+
+test "totals" {
+  let order = samples.order()
+  assert units(order) == 62
+  assert subtotal(order, samples.catalogue()) == 4210
+  assert net(order, samples.people()[2], samples.catalogue()) == 3958
+  assert weight(order, samples.catalogue()) == 1800
+}
+
+test "adding lines" {
+  let order = add_line(add_line(samples.order(), "T-100", 1), "B-400", 2)
+  assert len(order.lines) == 3
+  assert order.lines[0].qty == 3
+  assert units(order) == 65
+}
+
+test "problems" {
+  var order = samples.order()
+  assert problems(order, samples.catalogue()) == []
+  order.lines = [Line { code: "X-1", qty: 0 }]
+  assert problems(order, samples.catalogue()) == ["X-1: the quantity must be positive", "X-1: unknown item"]
+}
+
+test "reserving is all or nothing" {
+  var order = samples.order()
+  assert reserve_all(order, samples.levels()) != None
+  order.lines[1].qty = 1000
+  assert reserve_all(order, samples.levels()) == None
+}
+
+test "status" {
+  var order = samples.order()
+  assert can_change(order)
+  order = cancel(order, "too late")
+  assert status_name(order.status) == "cancelled: too late"
+  order.status = Status.Sent("AB1")
+  assert cancel(order, "no") == order
+}
+
+test "late orders" {
+  let order = samples.order()
+  assert !is_late(order, 9504)
+  assert is_late(order, 9505)
+}

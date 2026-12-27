@@ -1,0 +1,142 @@
+{
+  "type": 4,
+  "size": "large",
+  "program": "examples/works",
+  "checks": [
+    {
+      "exists": "orders.Order.number"
+    },
+    {
+      "absent": "orders.Order.id"
+    },
+    {
+      "exists": "customers.Customer.id"
+    },
+    {
+      "exists": "staff.Employee.id"
+    },
+    {
+      "exists": "workorders.WorkOrder.id"
+    },
+    {
+      "exists": "quotes.Quote.id"
+    }
+  ],
+  "solution": [
+    {
+      "file": "agreements.hw",
+      "old": "  assert orders_for(sample(), 9508, 70)[0].id == 70",
+      "new": "  assert orders_for(sample(), 9508, 70)[0].number == 70"
+    },
+    {
+      "file": "agreements.hw",
+      "old": "    id: 0,",
+      "new": "    number: 0,"
+    },
+    {
+      "file": "agreements.hw",
+      "old": "          id: first_id + len(out),",
+      "new": "          number: first_id + len(out),"
+    },
+    {
+      "file": "archive.hw",
+      "old": "      out.id = id",
+      "new": "      out.number = id"
+    },
+    {
+      "file": "archive.hw",
+      "old": "  var out = orders.Order { id: 0, customer: 0, day: 0, lines: [], status: orders.Status.Open }",
+      "new": "  var out = orders.Order { number: 0, customer: 0, day: 0, lines: [], status: orders.Status.Open }"
+    },
+    {
+      "file": "archive.hw",
+      "old": "  var cells = [str(order.id), str(order.customer), dates.show(order.day), status_code(order.status)]",
+      "new": "  var cells = [str(order.number), str(order.customer), dates.show(order.day), status_code(order.status)]"
+    },
+    {
+      "file": "audit.hw",
+      "old": "    thing: Thing.Order(order.id),",
+      "new": "    thing: Thing.Order(order.number),"
+    },
+    {
+      "file": "customs.hw",
+      "old": "    order: order.id,",
+      "new": "    order: order.number,"
+    },
+    {
+      "file": "invoices.hw",
+      "old": "    order: order.id,",
+      "new": "    order: order.number,"
+    },
+    {
+      "file": "loyalty.hw",
+      "old": "    reason: Reason.Bought(order.id),",
+      "new": "    reason: Reason.Bought(order.number),"
+    },
+    {
+      "file": "messages.hw",
+      "old": "  return create(contact.mail, \"Your order \" + str(order.id), body)",
+      "new": "  return create(contact.mail, \"Your order \" + str(order.number), body)"
+    },
+    {
+      "file": "messages.hw",
+      "old": "    [contacts.greeting(contact), str(order.id), number],",
+      "new": "    [contacts.greeting(contact), str(order.number), number],"
+    },
+    {
+      "file": "needs.hw",
+      "old": "          \"order \" + str(order.id),",
+      "new": "          \"order \" + str(order.number),"
+    },
+    {
+      "file": "nightly.hw",
+      "old": "    last = max(last, order.id)",
+      "new": "    last = max(last, order.number)"
+    },
+    {
+      "file": "orders.hw",
+      "old": "  id: Int,",
+      "new": "  number: Int,"
+    },
+    {
+      "file": "parcels.hw",
+      "old": "    out = push(out, Parcel { order: order.id, weight: part + BOX_WEIGHT, carrier: carrier })",
+      "new": "    out = push(out, Parcel { order: order.number, weight: part + BOX_WEIGHT, carrier: carrier })"
+    },
+    {
+      "file": "picking.hw",
+      "old": "    match for_line(line, order.id, left) {",
+      "new": "    match for_line(line, order.number, left) {"
+    },
+    {
+      "file": "quotes.hw",
+      "old": "    id: id,",
+      "new": "    number: id,"
+    },
+    {
+      "file": "reports.hw",
+      "old": "      out = push(out, \"order \" + str(order.id) + \" for \" + customers.name_of(people, order.customer))",
+      "new": "      out = push(out, \"order \" + str(order.number) + \" for \" + customers.name_of(people, order.customer))"
+    },
+    {
+      "file": "reports.hw",
+      "old": "      str(order.id),",
+      "new": "      str(order.number),"
+    },
+    {
+      "file": "samples.hw",
+      "old": "  let third = orders.Order {\n    id: 3,",
+      "new": "  let third = orders.Order {\n    number: 3,"
+    },
+    {
+      "file": "samples.hw",
+      "old": "  let second = orders.Order {\n    id: 2,",
+      "new": "  let second = orders.Order {\n    number: 2,"
+    },
+    {
+      "file": "samples.hw",
+      "old": "  return orders.Order {\n    id: 1,",
+      "new": "  return orders.Order {\n    number: 1,"
+    }
+  ]
+}

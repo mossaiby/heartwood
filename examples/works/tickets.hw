@@ -1,0 +1,216 @@
+// Things that are broken in the building or on a computer.
+enum Priority {
+  Low,
+  Normal,
+  High,
+  Urgent,
+}
+
+enum State {
+  Open,
+  Taken(Int),
+  Waiting(Str),
+  Fixed(Int),
+}
+
+record Ticket {
+  id: Int,
+  title: Str,
+  by: Int,
+  priority: Priority,
+  day: Int,
+  state: State,
+}
+
+fn hours(priority: Priority) -> Int
+  doc "Hours until somebody should look at it."
+{
+  return match priority {
+    Low => 72
+    Normal => 24
+    High => 8
+    Urgent => 1
+  }
+}
+
+fn rank(priority: Priority) -> Int {
+  return match priority {
+    Low => 0
+    Normal => 1
+    High => 2
+    Urgent => 3
+  }
+}
+
+fn priority_name(priority: Priority) -> Str {
+  return match priority {
+    Low => "low"
+    Normal => "normal"
+    High => "high"
+    Urgent => "urgent"
+  }
+}
+
+fn state_name(state: State, people: List<staff.Employee>) -> Str {
+  return match state {
+    Open => "open"
+    Taken(who) => "with " + staff.name_of(people, who)
+    Waiting(what) => "waiting for " + what
+    Fixed(day) => "fixed on " + dates.show(day)
+  }
+}
+
+fn is_fixed(ticket: Ticket) -> Bool {
+  return match ticket.state {
+    Fixed(_) => true
+    _ => false
+  }
+}
+
+fn raise(priority: Priority) -> Priority {
+  return match priority {
+    Low => Priority.Normal
+    Normal => Priority.High
+    High => Priority.Urgent
+    Urgent => Priority.Urgent
+  }
+}
+
+fn age(ticket: Ticket, today: Int) -> Int {
+  return match ticket.state {
+    Fixed(day) => day - ticket.day
+    _ => today - ticket.day
+  }
+}
+
+fn escalate(all: List<Ticket>, today: Int) -> List<Ticket>
+  doc "Raise the priority of open tickets that are too old."
+{
+  var out = all
+  for i in range(0, len(all)) {
+    if all[i].state == State.Open && age(all[i], today) * 24 > hours(all[i].priority) * 2 {
+      out[i].priority = raise(all[i].priority)
+    }
+  }
+  return out
+}
+
+fn next(all: List<Ticket>) -> Option<Ticket>
+  doc "The open ticket with the highest priority, and of those the oldest."
+{
+  var found: Option<Ticket> = None
+  for ticket in all {
+    if ticket.state == State.Open {
+      match found {
+        None => {
+          found = Some(ticket)
+        }
+        Some(old) => {
+          if rank(ticket.priority) > rank(old.priority) || ticket.priority == old.priority && ticket.day < old.day {
+            found = Some(ticket)
+          }
+        }
+      }
+    }
+  }
+  return found
+}
+
+fn unfixed(all: List<Ticket>) -> List<Ticket> {
+  var out: List<Ticket> = []
+  for ticket in all {
+    if !is_fixed(ticket) {
+      out = push(out, ticket)
+    }
+  }
+  return out
+}
+
+fn with_priority(all: List<Ticket>, priority: Priority) -> Int {
+  var count = 0
+  for ticket in all {
+    if ticket.priority == priority && !is_fixed(ticket) {
+      count = count + 1
+    }
+  }
+  return count
+}
+
+fn board(all: List<Ticket>, people: List<staff.Employee>, today: Int) -> Str {
+  let columns = [
+    tables.number_column("No", 3),
+    tables.text_column("Title", 16),
+    tables.text_column("Priority", 8),
+    tables.number_column("Days", 4),
+    tables.text_column("State", 20),
+  ]
+  var rows: List<List<Str>> = []
+  for ticket in unfixed(all) {
+    rows = push(
+      rows,
+      [
+        str(ticket.id),
+        ticket.title,
+        priority_name(ticket.priority),
+        str(age(ticket, today)),
+        state_name(ticket.state, people),
+      ],
+    )
+  }
+  return tables.draw(columns, rows)
+}
+
+fn sample() -> List<Ticket> {
+  return [
+    Ticket {
+      id: 1,
+      title: "printer jam",
+      by: 1,
+      priority: Priority.Normal,
+      day: 9498,
+      state: State.Open,
+    },
+    Ticket {
+      id: 2,
+      title: "gate 2 stuck",
+      by: 3,
+      priority: Priority.High,
+      day: 9500,
+      state: State.Open,
+    },
+    Ticket {
+      id: 3,
+      title: "no light",
+      by: 2,
+      priority: Priority.Low,
+      day: 9490,
+      state: State.Fixed(9495),
+    },
+    Ticket {
+      id: 4,
+      title: "new keyboard",
+      by: 2,
+      priority: Priority.Low,
+      day: 9499,
+      state: State.Waiting("parts"),
+    },
+  ]
+}
+
+test "tickets" {
+  match next(sample()) {
+    None => {
+      assert false
+    }
+    Some(ticket) => {
+      assert ticket.id == 2
+    }
+  }
+  let later = escalate(sample(), 9501)
+  assert later[0].priority == Priority.High
+  assert later[1].priority == Priority.Urgent
+  assert later[3].priority == Priority.Low
+  assert with_priority(sample(), Priority.Low) == 1
+  assert age(sample()[2], 9600) == 5
+  assert contains(board(sample(), staff.sample(), 9501), "new keyboard     low         2 waiting for parts")
+}

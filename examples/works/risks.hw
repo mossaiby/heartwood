@@ -1,0 +1,219 @@
+// What could go wrong.
+enum Chance {
+  Rare,
+  Possible,
+  Likely,
+}
+
+enum Plan {
+  Accept,
+  Watch(Int),
+  Insure(Int),
+  Act(Str),
+}
+
+record Risk {
+  name: Str,
+  chance: Chance,
+  damage: Int,
+  plan: Plan,
+  owner: Int,
+  project: Option<Int>,
+}
+
+fn percent(chance: Chance) -> Int {
+  return match chance {
+    Rare => 5
+    Possible => 25
+    Likely => 60
+  }
+}
+
+fn chance_name(chance: Chance) -> Str {
+  return match chance {
+    Rare => "rare"
+    Possible => "possible"
+    Likely => "likely"
+  }
+}
+
+fn expected(risk: Risk) -> Int
+  doc "The damage in cents, weighted by the chance."
+{
+  return maths.share(risk.damage, percent(risk.chance))
+}
+
+fn remaining(risk: Risk) -> Int
+  doc "What is left after the plan. Insurance pays the damage up to its limit."
+{
+  return match risk.plan {
+    Accept => expected(risk)
+    Watch(_) => expected(risk)
+    Insure(limit) => maths.share(max(0, risk.damage - limit), percent(risk.chance))
+    Act(_) => expected(risk) / 2
+  }
+}
+
+fn plan_text(plan: Plan) -> Str {
+  return match plan {
+    Accept => "accept"
+    Watch(day) => "look again on " + dates.show(day)
+    Insure(limit) => "insured up to " + fmt.money(limit)
+    Act(what) => what
+  }
+}
+
+fn of_project(all: List<Risk>, project: Int) -> List<Risk> {
+  var out: List<Risk> = []
+  for risk in all {
+    if risk.project == Some(project) {
+      out = push(out, risk)
+    }
+  }
+  return out
+}
+
+fn to_review(all: List<Risk>, today: Int) -> List<Risk> {
+  var out: List<Risk> = []
+  for risk in all {
+    if must_review(risk, today) {
+      out = push(out, risk)
+    }
+  }
+  return out
+}
+
+fn total(all: List<Risk>) -> Int {
+  var sum = 0
+  for risk in all {
+    sum = sum + remaining(risk)
+  }
+  return sum
+}
+
+fn must_review(risk: Risk, today: Int) -> Bool {
+  return match risk.plan {
+    Watch(day) => day <= today
+    Accept => expected(risk) > 100000
+    Insure(_) => false
+    Act(_) => false
+  }
+}
+
+fn largest_first(all: List<Risk>) -> List<Risk> {
+  var out: List<Risk> = []
+  for risk in all {
+    var i = 0
+    while i < len(out) && remaining(out[i]) >= remaining(risk) {
+      i = i + 1
+    }
+    out = concat(push(slice(out, 0, i), risk), slice(out, i, len(out)))
+  }
+  return out
+}
+
+fn from_suppliers(all: List<purchases.Supplier>, catalogue: List<items.Item>) -> List<Risk>
+  doc "One supplier for an item is a risk: a month without the goods."
+{
+  var out: List<Risk> = []
+  for supplier in all {
+    for code in supplier.codes {
+      var count = 0
+      for other in all {
+        if contains(other.codes, code) {
+          count = count + 1
+        }
+      }
+      if count == 1 {
+        out = push(
+          out,
+          Risk {
+            name: "only " + supplier.name + " sells " + items.name_of(catalogue, code),
+            chance: Chance.Rare,
+            damage: items.price_of(catalogue, code) * 100,
+            plan: Plan.Accept,
+            owner: 0,
+            project: None,
+          },
+        )
+      }
+    }
+  }
+  return out
+}
+
+fn budget_with_risks(project: projects.Project, all: List<Risk>, people: List<staff.Employee>) -> Int
+  doc "What a project will probably cost."
+{
+  return projects.cost(project, people) + total(of_project(all, project.id))
+}
+
+fn list(all: List<Risk>, people: List<staff.Employee>) -> Str {
+  let columns = [
+    tables.text_column("Risk", 20),
+    tables.text_column("Chance", 8),
+    tables.number_column("Left", 10),
+    tables.text_column("Plan", 26),
+    tables.text_column("Owner", 10),
+  ]
+  var rows: List<List<Str>> = []
+  for risk in largest_first(all) {
+    rows = push(
+      rows,
+      [
+        risk.name,
+        chance_name(risk.chance),
+        fmt.money(remaining(risk)),
+        plan_text(risk.plan),
+        staff.name_of(people, risk.owner),
+      ],
+    )
+  }
+  return tables.draw(columns, rows)
+}
+
+fn sample() -> List<Risk> {
+  return [
+    Risk {
+      name: "fire",
+      chance: Chance.Rare,
+      damage: 50000000,
+      plan: Plan.Insure(40000000),
+      owner: 1,
+      project: None,
+    },
+    Risk {
+      name: "late permit",
+      chance: Chance.Possible,
+      damage: 200000,
+      plan: Plan.Watch(9510),
+      owner: 3,
+      project: Some(1),
+    },
+    Risk {
+      name: "bad weld",
+      chance: Chance.Likely,
+      damage: 100000,
+      plan: Plan.Act("test twice"),
+      owner: 2,
+      project: Some(1),
+    },
+  ]
+}
+
+test "risks" {
+  assert remaining(sample()[0]) == 500000
+  assert total(of_project(sample(), 1)) == 80000
+  assert len(to_review(sample(), 9510)) == 1 && to_review(sample(), 9509) == []
+  assert largest_first([sample()[2], sample()[0]])[0].name == "fire"
+  assert budget_with_risks(projects.sample(), sample(), staff.sample()) == 280856
+  assert contains(list(sample(), staff.sample()), "look again on 2026-01-14")
+}
+
+test "risks from suppliers" {
+  let all = from_suppliers(samples.suppliers(), samples.catalogue())
+  for risk in all {
+    assert words.starts_with(risk.name, "only ")
+  }
+  assert plan_text(sample()[0].plan) == "insured up to 400000.00"
+}

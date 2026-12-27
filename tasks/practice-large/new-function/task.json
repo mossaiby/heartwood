@@ -1,0 +1,18 @@
+{
+  "type": 1,
+  "size": "large",
+  "program": "examples/works",
+  "checks": [
+    {
+      "signature": "payroll.sick_pay",
+      "is": "fn sick_pay(employee: staff.Employee, all: List<leave.Request>, month: periods.Month) -> Int"
+    }
+  ],
+  "solution": [
+    {
+      "file": "payroll.hw",
+      "old": "fn target(employee: staff.Employee,",
+      "new": "fn sick_pay(employee: staff.Employee, all: List<leave.Request>, month: periods.Month) -> Int {\n  var sick: List<leave.Request> = []\n  for request in all {\n    if request.kind == leave.Kind.Sick {\n      sick = push(sick, request)\n    }\n  }\n  var days = 0\n  for day in range(periods.first_day(month), periods.last_day(month) + 1) {\n    if !dates.is_weekend(day) && leave.is_absent(sick, employee.id, day) {\n      days = days + 1\n    }\n  }\n  return maths.round_div(days * employee.week * rate(employee), 300)\n}\n\nfn target(employee: staff.Employee,"
+    }
+  ]
+}

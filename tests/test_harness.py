@@ -19,6 +19,7 @@ from interfaces import INTERFACES, manual
 
 TASKS = {t.id: t for t in load_tasks(ROOT / "tasks" / "practice")}
 MEDIUM = load_tasks(ROOT / "tasks" / "practice-medium")
+LARGE = load_tasks(ROOT / "tasks" / "practice-large")
 PRICES = {"input": 3, "cache_read": 0.3, "cache_write": 3.75, "output": 15}
 
 
@@ -34,11 +35,12 @@ class Tasks(unittest.TestCase):
         for t in TASKS.values():
             self.assertEqual(validate(t), [], t.id)
 
-    def test_medium_tasks(self):
-        self.assertEqual(sorted(t.type for t in MEDIUM), [1, 2, 3, 4, 5, 6])
-        self.assertEqual({t.size for t in MEDIUM}, {"medium"})
+    def test_one_task_of_each_type(self):
+        for size, tasks in (("medium", MEDIUM), ("large", LARGE)):
+            self.assertEqual(sorted(t.type for t in tasks), [1, 2, 3, 4, 5, 6])
+            self.assertEqual({t.size for t in tasks}, {size})
 
-    def medium_task(self, t):
+    def whole_task(self, t):
         self.assertEqual(validate(t), [])
         for i in INTERFACES:
             end = run(t, i, reference(t, i, 0))
@@ -47,8 +49,10 @@ class Tasks(unittest.TestCase):
     def test_programs_are_in_standard_format(self):
         """Otherwise agents using text and agents using the graph would not see the same code."""
         from heartwood import load_text, to_text
-        for t in MEDIUM:
-            self.assertEqual(to_text(load_text(t.files)[0]), t.files, t.id)
+        # tasks of one set share a program, and only a local fix starts from a changed one
+        for tasks in (MEDIUM, LARGE):
+            for t in {str(t.files): t for t in tasks}.values():
+                self.assertEqual(to_text(load_text(t.files)[0]), t.files, t.id)
 
     def test_reference_works_everywhere(self):
         for t in TASKS.values():
@@ -65,8 +69,8 @@ class Tasks(unittest.TestCase):
         self.assertIn("no hidden tests", " ".join(validate(replace(t, hidden=""))))
 
 
-for _t in MEDIUM:  # one test each, so that they run in parallel
-    setattr(Tasks, "test_medium_" + _t.id.replace("-", "_"), lambda self, t=_t: self.medium_task(t))
+for _t in MEDIUM + LARGE:  # one test each, so that they run in parallel
+    setattr(Tasks, f"test_{_t.size}_" + _t.id.replace("-", "_"), lambda self, t=_t: self.whole_task(t))
 
 
 class Scoring(unittest.TestCase):

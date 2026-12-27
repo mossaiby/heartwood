@@ -1,0 +1,113 @@
+// How busy the machines are.
+record Load {
+  machine: Int,
+  day: Int,
+  minutes: Int,
+}
+
+fn spread(order: workorders.WorkOrder, all: List<recipes.Recipe>, tools: List<machines.Machine>) -> List<Load>
+  doc "Fill the machine day by day, starting on the first day of the order."
+{
+  var out: List<Load> = []
+  match machines.by_id(tools, order.machine) {
+    None => {
+    }
+    Some(machine) => {
+      var left = workorders.minutes(order, all)
+      var day = order.start
+      while left > 0 && day < order.start + 365 {
+        if !dates.is_weekend(day) && machines.is_available(machine, day) {
+          let part = min(left, machine.capacity)
+          out = push(out, Load { machine: machine.id, day: day, minutes: part })
+          left = left - part
+        }
+        day = day + 1
+      }
+    }
+  }
+  return out
+}
+
+fn all_loads(orders_: List<workorders.WorkOrder>, all: List<recipes.Recipe>, tools: List<machines.Machine>) -> List<Load> {
+  var out: List<Load> = []
+  for order in orders_ {
+    if !workorders.is_finished(order.state) {
+      out = concat(out, spread(order, all, tools))
+    }
+  }
+  return out
+}
+
+fn on(all: List<Load>, machine: Int, day: Int) -> Int {
+  var sum = 0
+  for load in all {
+    if load.machine == machine && load.day == day {
+      sum = sum + load.minutes
+    }
+  }
+  return sum
+}
+
+fn finish(order: workorders.WorkOrder, all: List<recipes.Recipe>, tools: List<machines.Machine>) -> Option<Int>
+  doc "The day an order will be finished. None if its machine never runs."
+{
+  let loads = spread(order, all, tools)
+  return if len(loads) == 0 { None } else { Some(loads[len(loads) - 1].day) }
+}
+
+fn use_percent(all: List<Load>, machine: machines.Machine, day: Int) -> Int {
+  return maths.round_div(on(all, machine.id, day) * 100, machine.capacity)
+}
+
+fn overloads(all: List<Load>, tools: List<machines.Machine>, from: Int, to: Int) -> List<Str> {
+  var out: List<Str> = []
+  for machine in tools {
+    for day in range(from, to + 1) {
+      if on(all, machine.id, day) > machine.capacity {
+        out = push(
+          out,
+          machine.name + " on " + dates.show(day) + ": " + str(use_percent(all, machine, day)) + "%",
+        )
+      }
+    }
+  }
+  return out
+}
+
+fn first_gap(all: List<Load>, machine: machines.Machine, from: Int, minutes: Int) -> Option<Int>
+  doc "The first day with enough free time, within four weeks."
+{
+  for day in range(from, from + 28) {
+    if !dates.is_weekend(day) && machines.is_available(machine, day) && machine.capacity - on(all, machine.id, day) >= minutes {
+      return Some(day)
+    }
+  }
+  return None
+}
+
+fn chart(all: List<Load>, machine: machines.Machine, from: Int, days: Int) -> Str
+  doc "One line for each day, with one # for every ten percent."
+{
+  var rows = [machine.name]
+  for day in range(from, from + days) {
+    rows = push(rows, dates.show(day) + " " + fmt.repeat("#", use_percent(all, machine, day) / 10))
+  }
+  return join(rows, "\n")
+}
+
+test "loads" {
+  let all = all_loads(workorders.sample(), recipes.sample(), machines.sample())
+  assert all == [Load { machine: 1, day: 9501, minutes: 200 }, Load { machine: 2, day: 9504, minutes: 135 }]
+  assert use_percent(all, machines.sample()[0], 9501) == 42
+  assert overloads(all, machines.sample(), 9500, 9510) == []
+  assert first_gap(all, machines.sample()[0], 9501, 300) == Some(9502)
+  assert chart(all, machines.sample()[0], 9501, 2) == "welder A\n2026-01-05 ####\n2026-01-06 "
+}
+
+test "long orders" {
+  var order = workorders.sample()[0]
+  order.count = 60
+  assert finish(order, recipes.sample(), machines.sample()) == Some(9503)
+  order.machine = 3
+  assert finish(order, recipes.sample(), machines.sample()) == None
+}

@@ -1,0 +1,244 @@
+// Orders to the workshop.
+enum State {
+  Planned,
+  // material is on the shelf
+  Released,
+  // units finished so far
+  Started(Int),
+  // units that were good
+  Done(Int),
+  Stopped(Str),
+}
+
+record WorkOrder {
+  id: Int,
+  code: Str,
+  count: Int,
+  machine: Int,
+  start: Int,
+  due: Int,
+  state: State,
+}
+
+fn state_name(order: WorkOrder) -> Str {
+  return match order.state {
+    Planned => "planned"
+    Released => "released"
+    Started(done) => str(done) + " of " + str(order.count) + " finished"
+    Done(good) => "done, " + str(good) + " good"
+    Stopped(reason) => "stopped: " + reason
+  }
+}
+
+fn is_active(state: State) -> Bool {
+  return match state {
+    Planned => false
+    Released => true
+    Started(_) => true
+    Done(_) => false
+    Stopped(_) => false
+  }
+}
+
+fn is_finished(state: State) -> Bool {
+  return match state {
+    Done(_) => true
+    Stopped(_) => true
+    _ => false
+  }
+}
+
+fn progress(order: WorkOrder) -> Int
+  doc "In percent."
+{
+  return match order.state {
+    Started(done) => done * 100 / max(1, order.count)
+    Done(_) => 100
+    _ => 0
+  }
+}
+
+fn missing_material(order: WorkOrder, all: List<recipes.Recipe>, levels: List<stock.Level>) -> List<recipes.Part> {
+  var out: List<recipes.Part> = []
+  match recipes.by_code(all, order.code) {
+    None => {
+    }
+    Some(recipe) => {
+      for part in recipes.direct(recipe, order.count) {
+        let there = stock.free(stock.level_of(levels, part.code))
+        if there < part.qty {
+          out = push(out, recipes.Part { code: part.code, qty: part.qty - there })
+        }
+      }
+    }
+  }
+  return out
+}
+
+fn release(order: WorkOrder, all: List<recipes.Recipe>, levels: List<stock.Level>) -> WorkOrder
+  doc "Release a planned order if all its material is there."
+{
+  var out = order
+  if order.state == State.Planned && missing_material(order, all, levels) == [] {
+    out.state = State.Released
+  }
+  return out
+}
+
+fn report(order: WorkOrder, more: Int) -> WorkOrder
+  doc "Report finished units. The order is done when all are finished."
+{
+  var out = order
+  let before = match order.state {
+    Started(done) => done
+    _ => 0
+  }
+  if is_active(order.state) {
+    out.state = if before + more >= order.count {
+      State.Done(order.count)
+    } else {
+      State.Started(before + more)
+    }
+  }
+  return out
+}
+
+fn material_moves(order: WorkOrder, all: List<recipes.Recipe>, day: Int) -> List<stock.Move> {
+  var out: List<stock.Move> = []
+  match recipes.by_code(all, order.code) {
+    None => {
+    }
+    Some(recipe) => {
+      for part in recipes.direct(recipe, order.count) {
+        out = push(
+          out,
+          stock.Move { code: part.code, qty: part.qty, cause: stock.Cause.Picked, day: day },
+        )
+      }
+    }
+  }
+  return out
+}
+
+fn minutes(order: WorkOrder, all: List<recipes.Recipe>) -> Int {
+  return match recipes.by_code(all, order.code) {
+    Some(recipe) => recipe.minutes * order.count
+    None => 0
+  }
+}
+
+fn cost(order: WorkOrder, all: List<recipes.Recipe>, tools: List<machines.Machine>, catalogue: List<items.Item>) -> Int
+  doc "Material and machine time."
+{
+  let time = match machines.by_id(tools, order.machine) {
+    Some(machine) => machines.cost(machine, minutes(order, all))
+    None => 0
+  }
+  return time + recipes.material_cost(all, order.code, order.count, catalogue)
+}
+
+fn is_late(order: WorkOrder, today: Int) -> Bool {
+  return !is_finished(order.state) && today > order.due
+}
+
+fn by_id(all: List<WorkOrder>, id: Int) -> Option<WorkOrder> {
+  for order in all {
+    if order.id == id {
+      return Some(order)
+    }
+  }
+  return None
+}
+
+fn on_machine(all: List<WorkOrder>, machine: Int) -> List<WorkOrder> {
+  var out: List<WorkOrder> = []
+  for order in all {
+    if order.machine == machine {
+      out = push(out, order)
+    }
+  }
+  return out
+}
+
+fn late(all: List<WorkOrder>, today: Int) -> List<WorkOrder> {
+  var out: List<WorkOrder> = []
+  for order in all {
+    if is_late(order, today) {
+      out = push(out, order)
+    }
+  }
+  return out
+}
+
+fn active(all: List<WorkOrder>) -> List<WorkOrder> {
+  var out: List<WorkOrder> = []
+  for order in all {
+    if is_active(order.state) {
+      out = push(out, order)
+    }
+  }
+  return out
+}
+
+fn line(order: WorkOrder, tools: List<machines.Machine>) -> Str {
+  return "W" + str(order.id) + " " + str(order.count) + " x " + order.code + " on " + machines.name_of(tools, order.machine) + ", due " + dates.show(order.due) + ": " + state_name(order)
+}
+
+fn sample() -> List<WorkOrder> {
+  return [
+    WorkOrder {
+      id: 1,
+      code: "F-800",
+      count: 10,
+      machine: 1,
+      start: 9501,
+      due: 9503,
+      state: State.Planned,
+    },
+    WorkOrder {
+      id: 2,
+      code: "S-900",
+      count: 3,
+      machine: 2,
+      start: 9504,
+      due: 9506,
+      state: State.Started(1),
+    },
+    WorkOrder {
+      id: 3,
+      code: "F-800",
+      count: 5,
+      machine: 1,
+      start: 9490,
+      due: 9495,
+      state: State.Done(5),
+    },
+  ]
+}
+
+fn sample_levels() -> List<stock.Level> {
+  return push(samples.levels(), stock.Level { code: "P-500", on_hand: 40, reserved: 0, minimum: 10 })
+}
+
+test "material for a work order" {
+  let order = sample()[0]
+  assert missing_material(order, recipes.sample(), samples.levels()) == [recipes.Part { code: "P-500", qty: 33 }]
+  assert release(order, recipes.sample(), samples.levels()) == order
+  assert release(order, recipes.sample(), sample_levels()).state == State.Released
+  assert material_moves(order, recipes.sample(), 9501)[0].qty == 88
+}
+
+test "progress" {
+  let order = report(sample()[1], 1)
+  assert progress(order) == 66
+  assert report(order, 1).state == State.Done(3)
+  assert report(sample()[0], 1) == sample()[0]
+  assert line(order, machines.sample()) == "W2 3 x S-900 on welder B, due 2026-01-10: 2 of 3 finished"
+}
+
+test "cost and delay" {
+  assert minutes(sample()[0], recipes.sample()) == 200
+  assert cost(sample()[0], recipes.sample(), machines.sample(), samples.catalogue()) == 17887
+  assert len(late(sample(), 9504)) == 1
+  assert len(active(sample())) == 1
+}

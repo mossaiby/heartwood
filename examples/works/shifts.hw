@@ -1,0 +1,178 @@
+// Who works when.
+record Shift {
+  employee: Int,
+  day: Int,
+  span: clocks.Span,
+  // minutes without pay
+  rest: Int,
+}
+
+fn early() -> clocks.Span {
+  return clocks.Span { from: clocks.at(6, 0), to: clocks.at(14, 0) }
+}
+
+fn late() -> clocks.Span {
+  return clocks.Span { from: clocks.at(14, 0), to: clocks.at(22, 0) }
+}
+
+fn night() -> clocks.Span {
+  return clocks.Span { from: clocks.at(22, 0), to: clocks.at(6, 0) }
+}
+
+fn worked(shift: Shift) -> Int
+  doc "Paid minutes."
+{
+  return max(0, clocks.length(shift.span) - shift.rest)
+}
+
+fn needed_rest(minutes: Int) -> Int
+  doc "The break the law asks for."
+{
+  return if minutes > 540 { 45 } else if minutes > 360 { 30 } else { 0 }
+}
+
+fn plan(employee: Int, day: Int, span: clocks.Span) -> Shift {
+  return Shift { employee: employee, day: day, span: span, rest: needed_rest(clocks.length(span)) }
+}
+
+fn of_employee(all: List<Shift>, employee: Int) -> List<Shift> {
+  var out: List<Shift> = []
+  for shift in all {
+    if shift.employee == employee {
+      out = push(out, shift)
+    }
+  }
+  return out
+}
+
+fn on_day(all: List<Shift>, day: Int) -> List<Shift> {
+  var out: List<Shift> = []
+  for shift in all {
+    if shift.day == day {
+      out = push(out, shift)
+    }
+  }
+  return out
+}
+
+fn in_month(all: List<Shift>, month: periods.Month) -> List<Shift> {
+  var out: List<Shift> = []
+  for shift in all {
+    if periods.contains_day(month, shift.day) {
+      out = push(out, shift)
+    }
+  }
+  return out
+}
+
+fn minutes(all: List<Shift>) -> Int {
+  var sum = 0
+  for shift in all {
+    sum = sum + worked(shift)
+  }
+  return sum
+}
+
+fn ends(shift: Shift) -> Int
+  doc "The end as minutes since the start of day 0."
+{
+  return shift.day * clocks.DAY + shift.span.from + clocks.length(shift.span)
+}
+
+fn starts(shift: Shift) -> Int {
+  return shift.day * clocks.DAY + shift.span.from
+}
+
+fn pause_between(a: Shift, b: Shift) -> Int
+  doc "Minutes from the end of one shift to the start of the other. Negative if they overlap."
+{
+  return max(starts(a), starts(b)) - min(ends(a), ends(b))
+}
+
+fn problems(all: List<Shift>, people: List<staff.Employee>) -> List<Str> {
+  var out: List<Str> = []
+  for i in range(0, len(all)) {
+    let shift = all[i]
+    let who = staff.name_of(people, shift.employee) + " on " + dates.show(shift.day)
+    if shift.rest < needed_rest(clocks.length(shift.span)) {
+      out = push(out, who + ": the break is too short")
+    }
+    if clocks.length(shift.span) > 630 {
+      out = push(out, who + ": the shift is too long")
+    }
+    match staff.by_id(people, shift.employee) {
+      None => {
+        out = push(out, who + ": unknown employee")
+      }
+      Some(employee) => {
+        if !staff.is_employed(employee, shift.day) {
+          out = push(out, who + ": not employed")
+        }
+      }
+    }
+    for other in slice(all, i + 1, len(all)) {
+      if other.employee == shift.employee && pause_between(shift, other) < 660 {
+        out = push(out, who + ": less than 11 hours before or after another shift")
+      }
+    }
+  }
+  return out
+}
+
+fn cost(all: List<Shift>, people: List<staff.Employee>) -> Int {
+  var sum = 0
+  for shift in all {
+    match staff.by_id(people, shift.employee) {
+      None => {
+      }
+      Some(employee) => {
+        sum = sum + maths.round_div(worked(shift) * staff.hourly_cost(employee), 60)
+      }
+    }
+  }
+  return sum
+}
+
+fn table(all: List<Shift>, people: List<staff.Employee>, day: Int) -> Str {
+  let columns = [
+    tables.text_column("Name", 12),
+    tables.text_column("Time", 11),
+    tables.number_column("Hours", 7),
+  ]
+  var rows: List<List<Str>> = []
+  for shift in on_day(all, day) {
+    rows = push(
+      rows,
+      [
+        staff.name_of(people, shift.employee),
+        clocks.span_text(shift.span),
+        clocks.hours_text(worked(shift)),
+      ],
+    )
+  }
+  return dates.show(day) + "\n" + tables.draw(columns, rows)
+}
+
+fn sample() -> List<Shift> {
+  return [
+    plan(2, 9501, early()),
+    plan(2, 9502, early()),
+    plan(3, 9501, late()),
+    plan(2, 9503, night()),
+  ]
+}
+
+test "paid time" {
+  assert worked(sample()[0]) == 450
+  assert minutes(of_employee(sample(), 2)) == 1350
+  assert cost([sample()[0]], staff.sample()) == 16335
+  assert contains(table(sample(), staff.sample(), 9501), "Eva Lund     14:00-22:00  7h 30m")
+}
+
+test "rules for shifts" {
+  assert problems(sample(), staff.sample()) == []
+  let tired = push(sample(), plan(2, 9504, late()))
+  assert problems(tired, staff.sample()) == ["Tom Reed on 2026-01-07: less than 11 hours before or after another shift"]
+  assert problems([plan(4, 9521, early())], staff.sample()) == ["Jan Falk on 2026-01-25: not employed"]
+  assert pause_between(sample()[0], sample()[1]) == 960
+}

@@ -1,0 +1,175 @@
+// Tools that people borrow from the store room.
+enum State {
+  Shelf,
+  Lent(Int),
+  Lost(Int),
+  Worn,
+}
+
+record Tool {
+  id: Int,
+  name: Str,
+  value: Int,
+  state: State,
+  uses: Int,
+  life: Int,
+}
+
+record Loan {
+  tool: Int,
+  employee: Int,
+  from: Int,
+  back: Option<Int>,
+}
+
+fn state_name(state: State, people: List<staff.Employee>) -> Str {
+  return match state {
+    Shelf => "on the shelf"
+    Lent(who) => "with " + staff.name_of(people, who)
+    Lost(day) => "lost on " + dates.show(day)
+    Worn => "worn out"
+  }
+}
+
+fn by_id(all: List<Tool>, id: Int) -> Option<Tool> {
+  for tool in all {
+    if tool.id == id {
+      return Some(tool)
+    }
+  }
+  return None
+}
+
+fn free(all: List<Tool>) -> List<Tool> {
+  var out: List<Tool> = []
+  for tool in all {
+    if tool.state == State.Shelf {
+      out = push(out, tool)
+    }
+  }
+  return out
+}
+
+fn of_employee(all: List<Loan>, employee: Int) -> List<Loan> {
+  var out: List<Loan> = []
+  for loan in all {
+    if loan.employee == employee && loan.back == None {
+      out = push(out, loan)
+    }
+  }
+  return out
+}
+
+fn lost_value(all: List<Tool>) -> Int {
+  var sum = 0
+  for tool in all {
+    sum = sum + (match tool.state {
+      Lost(_) => worth(tool)
+      _ => 0
+    })
+  }
+  return sum
+}
+
+fn worth(tool: Tool) -> Int
+  doc "The value goes down with every use."
+{
+  return if tool.life == 0 { 0 } else { max(0, tool.value - tool.value * tool.uses / tool.life) }
+}
+
+fn lend(tool: Tool, employee: staff.Employee, day: Int) -> Option<Loan>
+  doc "Trainees may only borrow cheap tools."
+{
+  if tool.state != State.Shelf {
+    return None
+  }
+  if employee.role == staff.Role.Trainee && tool.value > 10000 {
+    return None
+  }
+  return Some(Loan { tool: tool.id, employee: employee.id, from: day, back: None })
+}
+
+fn hand_out(tool: Tool, loan: Loan) -> Tool {
+  var out = tool
+  out.state = State.Lent(loan.employee)
+  return out
+}
+
+fn take_back(tool: Tool, uses: Int) -> Tool {
+  var out = tool
+  out.uses = tool.uses + uses
+  out.state = if out.uses >= tool.life { State.Worn } else { State.Shelf }
+  return out
+}
+
+fn overdue(all: List<Loan>, today: Int, days: Int) -> List<Loan> {
+  var out: List<Loan> = []
+  for loan in all {
+    if loan.back == None && today - loan.from > days {
+      out = push(out, loan)
+    }
+  }
+  return out
+}
+
+fn reminders(all: List<Loan>, tools: List<Tool>, people: List<staff.Employee>, today: Int) -> List<Str> {
+  var out: List<Str> = []
+  for loan in overdue(all, today, 14) {
+    let what = match by_id(tools, loan.tool) {
+      Some(tool) => tool.name
+      None => "tool " + str(loan.tool)
+    }
+    out = push(
+      out,
+      staff.name_of(people, loan.employee) + ": please bring back the " + what + ", borrowed on " + dates.show(loan.from),
+    )
+  }
+  return out
+}
+
+fn list(all: List<Tool>, people: List<staff.Employee>) -> Str {
+  let columns = [
+    tables.text_column("Tool", 12),
+    tables.number_column("Worth", 9),
+    tables.text_column("Where", 22),
+  ]
+  var rows: List<List<Str>> = []
+  for tool in all {
+    rows = push(rows, [tool.name, fmt.money(worth(tool)), state_name(tool.state, people)])
+  }
+  return tables.draw(columns, rows)
+}
+
+fn sample() -> List<Tool> {
+  return [
+    Tool { id: 1, name: "drill", value: 20000, state: State.Shelf, uses: 50, life: 200 },
+    Tool { id: 2, name: "saw", value: 6000, state: State.Lent(2), uses: 99, life: 100 },
+    Tool { id: 3, name: "level", value: 3000, state: State.Lost(9480), uses: 0, life: 1000 },
+  ]
+}
+
+test "borrowing tools" {
+  let people = staff.sample()
+  assert worth(sample()[0]) == 15000
+  assert lend(sample()[0], people[3], 9500) == None
+  assert lend(sample()[1], people[0], 9500) == None
+  match lend(sample()[0], people[1], 9500) {
+    None => {
+      assert false
+    }
+    Some(loan) => {
+      assert hand_out(sample()[0], loan).state == State.Lent(2)
+      assert of_employee([loan], 2) == [loan]
+      assert reminders([loan], sample(), people, 9515) == ["Tom Reed: please bring back the drill, borrowed on 2026-01-04"]
+      assert reminders([loan], sample(), people, 9514) == []
+    }
+  }
+}
+
+test "tools wear out" {
+  assert take_back(sample()[1], 1).state == State.Worn
+  assert take_back(sample()[0], 1).state == State.Shelf
+  assert lost_value(sample()) == 3000
+  assert len(free(sample())) == 1
+  assert contains(list(sample(), staff.sample()), "with Tom Reed")
+}

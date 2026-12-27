@@ -1,0 +1,175 @@
+// What a product is made of.
+record Part {
+  code: Str,
+  qty: Int,
+}
+
+record Recipe {
+  code: Str,
+  parts: List<Part>,
+  // working minutes for one unit
+  minutes: Int,
+  // extra material in percent, because some is lost
+  loss: Int,
+}
+
+fn by_code(all: List<Recipe>, code: Str) -> Option<Recipe> {
+  for recipe in all {
+    if recipe.code == code {
+      return Some(recipe)
+    }
+  }
+  return None
+}
+
+fn add(all: List<Part>, code: Str, qty: Int) -> List<Part>
+  doc "Add material to a list. The same material is kept on one line."
+{
+  var out = all
+  for i in range(0, len(all)) {
+    if all[i].code == code {
+      out[i].qty = all[i].qty + qty
+      return out
+    }
+  }
+  return push(all, Part { code: code, qty: qty })
+}
+
+fn quantity_of(all: List<Part>, code: Str) -> Int {
+  for part in all {
+    if part.code == code {
+      return part.qty
+    }
+  }
+  return 0
+}
+
+fn with_loss(qty: Int, loss: Int) -> Int {
+  return maths.ceil_div(qty * (100 + loss), 100)
+}
+
+fn direct(recipe: Recipe, count: Int) -> List<Part>
+  doc "The material on the recipe itself, with losses."
+{
+  var out: List<Part> = []
+  for part in recipe.parts {
+    out = add(out, part.code, with_loss(part.qty * count, recipe.loss))
+  }
+  return out
+}
+
+fn raw(all: List<Recipe>, code: Str, count: Int) -> List<Part>
+  doc "Everything that must be bought. Parts with their own recipe are made here, too."
+{
+  match by_code(all, code) {
+    None => {
+      return [Part { code: code, qty: count }]
+    }
+    Some(recipe) => {
+      var out: List<Part> = []
+      for part in direct(recipe, count) {
+        for piece in raw(all, part.code, part.qty) {
+          out = add(out, piece.code, piece.qty)
+        }
+      }
+      return out
+    }
+  }
+}
+
+fn work(all: List<Recipe>, code: Str, count: Int) -> Int
+  doc "Working minutes, including those for parts made here."
+{
+  match by_code(all, code) {
+    None => {
+      return 0
+    }
+    Some(recipe) => {
+      var sum = recipe.minutes * count
+      for part in direct(recipe, count) {
+        sum = sum + work(all, part.code, part.qty)
+      }
+      return sum
+    }
+  }
+}
+
+fn material_cost(all: List<Recipe>, code: Str, count: Int, catalogue: List<items.Item>) -> Int {
+  var sum = 0
+  for part in raw(all, code, count) {
+    match items.by_code(catalogue, part.code) {
+      None => {
+      }
+      Some(item) => {
+        sum = sum + part.qty * purchases.unit_cost(item)
+      }
+    }
+  }
+  return sum
+}
+
+fn depth(all: List<Recipe>, code: Str) -> Int
+  doc "0 for bought parts."
+{
+  match by_code(all, code) {
+    None => {
+      return 0
+    }
+    Some(recipe) => {
+      var most = 0
+      for part in recipe.parts {
+        most = max(most, depth(all, part.code))
+      }
+      return most + 1
+    }
+  }
+}
+
+fn used_in(all: List<Recipe>, code: Str) -> List<Str> {
+  var out: List<Str> = []
+  for recipe in all {
+    if quantity_of(recipe.parts, code) > 0 {
+      out = push(out, recipe.code)
+    }
+  }
+  return out
+}
+
+fn text(recipe: Recipe, catalogue: List<items.Item>) -> Str {
+  var rows = [recipe.code + ", " + clocks.hours_text(recipe.minutes)]
+  for part in recipe.parts {
+    rows = push(rows, fmt.pad_left(str(part.qty), 5) + " " + items.name_of(catalogue, part.code))
+  }
+  return join(rows, "\n")
+}
+
+fn sample() -> List<Recipe> {
+  return [
+    Recipe {
+      code: "S-900",
+      parts: [Part { code: "F-800", qty: 2 }, Part { code: "P-200", qty: 12 }],
+      minutes: 45,
+      loss: 0,
+    },
+    Recipe {
+      code: "F-800",
+      parts: [Part { code: "P-200", qty: 8 }, Part { code: "P-500", qty: 3 }],
+      minutes: 20,
+      loss: 10,
+    },
+  ]
+}
+
+test "material" {
+  assert direct(sample()[1], 2) == [Part { code: "P-200", qty: 18 }, Part { code: "P-500", qty: 7 }]
+  assert raw(sample(), "S-900", 1) == [Part { code: "P-200", qty: 30 }, Part { code: "P-500", qty: 7 }]
+  assert raw(sample(), "P-200", 5) == [Part { code: "P-200", qty: 5 }]
+  assert material_cost(sample(), "S-900", 1, samples.catalogue()) == 1170
+}
+
+test "work and structure" {
+  assert work(sample(), "S-900", 2) == 170
+  assert depth(sample(), "S-900") == 2
+  assert used_in(sample(), "P-200") == ["S-900", "F-800"]
+  assert text(sample()[1], samples.catalogue()) == "F-800, 0h 20m\n    8 screw\n    3 cable"
+}

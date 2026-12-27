@@ -1,0 +1,92 @@
+// What our own products cost, and what they should sell for.
+record Calculation {
+  code: Str,
+  material: Int,
+  labour: Int,
+  overhead: Int,
+}
+
+const OVERHEAD_PERCENT: Int = 35
+
+const TARGET_MARGIN: Int = 25
+
+fn calculate(code: Str, count: Int, all: List<recipes.Recipe>, catalogue: List<items.Item>, wage: Int) -> Calculation
+  doc "The cost of making some units. The wage is in cents per hour."
+{
+  let material = recipes.material_cost(all, code, count, catalogue)
+  let labour = maths.round_div(recipes.work(all, code, count) * wage, 60)
+  return Calculation {
+    code: code,
+    material: material,
+    labour: labour,
+    overhead: maths.share(material + labour, OVERHEAD_PERCENT),
+  }
+}
+
+fn total(sheet: Calculation) -> Int {
+  return sheet.material + sheet.labour + sheet.overhead
+}
+
+fn price(sheet: Calculation, margin: Int) -> Int
+  doc "The price that leaves a margin, in percent of the price, rounded up to 10 cents."
+{
+  return maths.ceil_div(maths.ceil_div(total(sheet) * 100, 100 - margin), 10) * 10
+}
+
+fn margin_at(sheet: Calculation, asked: Int) -> Int {
+  return if asked == 0 { 0 } else { maths.round_div((asked - total(sheet)) * 100, asked) }
+}
+
+fn average_wage(people: List<staff.Employee>, center: Int, day: Int) -> Int {
+  var costs: List<Int> = []
+  for employee in staff.in_center(staff.on_day(people, day), center) {
+    costs = push(costs, staff.hourly_cost(employee))
+  }
+  return maths.average(costs)
+}
+
+fn make_or_buy(sheet: Calculation, offer: Int) -> Str {
+  return if offer < sheet.material + sheet.labour {
+    "buy, saves " + fmt.money(sheet.material + sheet.labour - offer)
+  } else {
+    "make"
+  }
+}
+
+fn text(sheet: Calculation) -> Str {
+  let columns = [
+    tables.text_column(sheet.code, 10),
+    tables.number_column("Cost", 10),
+    tables.number_column("Share", 6),
+  ]
+  let all = total(sheet)
+  return tables.draw(
+    columns,
+    [
+      ["material", fmt.money(sheet.material), fmt.percent(sheet.material, all)],
+      ["labour", fmt.money(sheet.labour), fmt.percent(sheet.labour, all)],
+      ["overhead", fmt.money(sheet.overhead), fmt.percent(sheet.overhead, all)],
+      ["total", fmt.money(all), "100%"],
+      ["price", fmt.money(price(sheet, TARGET_MARGIN))],
+    ],
+  )
+}
+
+fn sample() -> Calculation {
+  return calculate("S-900", 1, recipes.sample(), samples.catalogue(), 2400)
+}
+
+test "calculation" {
+  assert sample().material == 1170
+  assert sample().labour == 3400
+  assert total(sample()) == 6170
+  assert price(sample(), 25) == 8230
+  assert margin_at(sample(), 12340) == 50
+  assert average_wage(staff.sample(), 10, 9500) == 2556
+}
+
+test "make or buy" {
+  assert make_or_buy(sample(), 4000) == "buy, saves 5.70"
+  assert make_or_buy(sample(), 5000) == "make"
+  assert contains(text(sample()), "labour          34.00    55%")
+}

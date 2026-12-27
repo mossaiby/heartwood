@@ -1,0 +1,158 @@
+// Lists and figures for the office.
+record Figures {
+  orders: Int,
+  units: Int,
+  net: Int,
+}
+
+fn figures(all: List<orders.Order>, people: List<customers.Customer>, catalogue: List<items.Item>) -> Figures
+  doc "Totals of all orders that were not cancelled."
+{
+  var out = Figures { orders: 0, units: 0, net: 0 }
+  for order in all {
+    if counts(order.status) {
+      out.orders = out.orders + 1
+      out.units = out.units + orders.units(order)
+      match customers.by_id(people, order.customer) {
+        None => {
+          out.net = out.net + orders.subtotal(order, catalogue)
+        }
+        Some(customer) => {
+          out.net = out.net + orders.net(order, customer, catalogue)
+        }
+      }
+    }
+  }
+  return out
+}
+
+fn counts(status: orders.Status) -> Bool
+  doc "Whether an order with this status is part of the figures."
+{
+  return match status {
+    Open => true
+    Ready => true
+    Sent(_) => true
+    Cancelled(_) => false
+  }
+}
+
+fn order_row(order: orders.Order, people: List<customers.Customer>, catalogue: List<items.Item>) -> Str {
+  return fmt.row(
+    [
+      str(order.id),
+      dates.show(order.day),
+      customers.name_of(people, order.customer),
+      fmt.money(orders.subtotal(order, catalogue)),
+      orders.status_name(order.status),
+    ],
+  )
+}
+
+fn stock_row(level: stock.Level, catalogue: List<items.Item>) -> Str {
+  let note = if stock.is_low(level) { "low" } else { "" }
+  return fmt.row(
+    [
+      level.code,
+      items.name_of(catalogue, level.code),
+      str(level.on_hand),
+      str(stock.free(level)),
+      note,
+    ],
+  )
+}
+
+fn stock_list(levels: List<stock.Level>, catalogue: List<items.Item>) -> Str {
+  var rows = ["code;name;stock;free;note"]
+  for level in levels {
+    rows = push(rows, stock_row(level, catalogue))
+  }
+  return join(rows, "\n")
+}
+
+fn late_list(all: List<orders.Order>, people: List<customers.Customer>, today: Int) -> List<Str> {
+  var out: List<Str> = []
+  for order in all {
+    if orders.is_late(order, today) {
+      out = push(out, "order " + str(order.id) + " for " + customers.name_of(people, order.customer))
+    }
+  }
+  return out
+}
+
+fn sold(all: List<orders.Order>, code: Str) -> Int
+  doc "Units of an item in all orders that count."
+{
+  var sum = 0
+  for order in all {
+    if counts(order.status) {
+      for line in order.lines {
+        if line.code == code {
+          sum = sum + line.qty
+        }
+      }
+    }
+  }
+  return sum
+}
+
+fn best_seller(all: List<orders.Order>, catalogue: List<items.Item>) -> Option<items.Item>
+  doc "The item with the most units sold; the first one if several are equal."
+{
+  var best: Option<items.Item> = None
+  var most = 0
+  for item in catalogue {
+    if sold(all, item.code) > most {
+      most = sold(all, item.code)
+      best = Some(item)
+    }
+  }
+  return best
+}
+
+fn debt_list(people: List<customers.Customer>, all: List<invoices.Invoice>) -> List<Str> {
+  var out: List<Str> = []
+  for customer in people {
+    let open = invoices.open_amount(all, customer.id)
+    if open > 0 {
+      out = push(
+        out,
+        customer.name + " owes " + fmt.money(open) + " (" + fmt.percent(open, customer.credit) + " of the credit)",
+      )
+    }
+  }
+  return out
+}
+
+fn overview(all: List<orders.Order>, people: List<customers.Customer>, catalogue: List<items.Item>) -> Str {
+  let sums = figures(all, people, catalogue)
+  return fmt.plural(sums.orders, "order") + ", " + fmt.plural(sums.units, "unit") + ", " + fmt.money(sums.net)
+}
+
+test "figures" {
+  let all = samples.all_orders()
+  assert overview(all, samples.people(), samples.catalogue()) == "2 orders, 72 units, 154.77"
+}
+
+test "rows" {
+  let row = order_row(samples.order(), samples.people(), samples.catalogue())
+  assert row == "1;2026-01-05;Cleo;42.10;open"
+  assert stock_row(samples.levels()[2], samples.catalogue()) == "C-300;varnish;12;2;low"
+}
+
+test "best seller" {
+  match best_seller(samples.all_orders(), samples.catalogue()) {
+    None => {
+      assert false
+    }
+    Some(item) => {
+      assert item.code == "P-200"
+    }
+  }
+  assert best_seller([], samples.catalogue()) == None
+}
+
+test "late orders and debts" {
+  assert late_list(samples.all_orders(), samples.people(), 9506) == ["order 1 for Cleo"]
+  assert debt_list(samples.people(), [samples.invoice()]) == ["Cleo owes 58.41 (1% of the credit)"]
+}

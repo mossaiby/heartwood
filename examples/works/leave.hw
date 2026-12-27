@@ -1,0 +1,177 @@
+// Holidays and sickness.
+enum Kind {
+  Vacation,
+  Sick,
+  Unpaid,
+  Parental,
+}
+
+enum Answer {
+  Waiting,
+  Granted,
+  // with the reason
+  Refused(Str),
+}
+
+record Request {
+  employee: Int,
+  kind: Kind,
+  from: Int,
+  to: Int,
+  answer: Answer,
+}
+
+fn kind_name(kind: Kind) -> Str {
+  return match kind {
+    Vacation => "vacation"
+    Sick => "sick"
+    Unpaid => "unpaid leave"
+    Parental => "parental leave"
+  }
+}
+
+fn is_paid(kind: Kind) -> Bool {
+  return match kind {
+    Vacation => true
+    Sick => true
+    Unpaid => false
+    Parental => false
+  }
+}
+
+fn workdays(request: Request) -> Int {
+  var count = 0
+  for day in range(request.from, request.to + 1) {
+    if !dates.is_weekend(day) {
+      count = count + 1
+    }
+  }
+  return count
+}
+
+fn covers(request: Request, day: Int) -> Bool {
+  return request.answer == Answer.Granted && day >= request.from && day <= request.to
+}
+
+fn is_absent(all: List<Request>, employee: Int, day: Int) -> Bool {
+  for request in all {
+    if request.employee == employee && covers(request, day) {
+      return true
+    }
+  }
+  return false
+}
+
+fn taken(all: List<Request>, employee: Int, year: Int) -> Int
+  doc "Granted days of vacation in a year. A request counts for the year it starts in."
+{
+  var sum = 0
+  for request in all {
+    if request.employee == employee && request.kind == Kind.Vacation && request.answer == Answer.Granted {
+      if periods.of_day(request.from).year == year {
+        sum = sum + workdays(request)
+      }
+    }
+  }
+  return sum
+}
+
+fn remaining(all: List<Request>, employee: staff.Employee, day: Int) -> Int {
+  return staff.vacation_days(employee, day) - taken(all, employee.id, periods.of_day(day).year)
+}
+
+fn decide(request: Request, all: List<Request>, people: List<staff.Employee>) -> Request
+  doc "Grant a request, unless there are not enough days left or half of the team is away."
+{
+  var out = request
+  match staff.by_id(people, request.employee) {
+    None => {
+      out.answer = Answer.Refused("unknown employee")
+    }
+    Some(employee) => {
+      out.answer = Answer.Granted
+      if request.kind == Kind.Vacation {
+        if workdays(request) > remaining(all, employee, request.from) {
+          out.answer = Answer.Refused("not enough days left")
+        }
+        if is_team_thin(employee, all, people, request) {
+          out.answer = Answer.Refused("too many people are away")
+        }
+      }
+    }
+  }
+  return out
+}
+
+fn is_team_thin(employee: staff.Employee, all: List<Request>, people: List<staff.Employee>, request: Request) -> Bool {
+  let team = staff.in_center(staff.on_day(people, request.from), employee.center)
+  for day in range(request.from, request.to + 1) {
+    var away = 1
+    for other in team {
+      if other.id != employee.id && is_absent(all, other.id, day) {
+        away = away + 1
+      }
+    }
+    if away * 2 > len(team) {
+      return true
+    }
+  }
+  return false
+}
+
+fn answer_text(request: Request) -> Str {
+  let what = kind_name(request.kind) + " from " + dates.show(request.from) + " to " + dates.show(request.to)
+  return match request.answer {
+    Waiting => what + ": not decided"
+    Granted => what + ": granted"
+    Refused(reason) => what + ": refused, " + reason
+  }
+}
+
+fn sick_rate(all: List<Request>, people: List<staff.Employee>, month: periods.Month) -> Int
+  doc "Sick days in percent of all working days of the staff."
+{
+  var sick = 0
+  var possible = 0
+  for day in range(periods.first_day(month), periods.last_day(month) + 1) {
+    if !dates.is_weekend(day) {
+      possible = possible + len(staff.on_day(people, day))
+      for request in all {
+        if request.kind == Kind.Sick && covers(request, day) {
+          sick = sick + 1
+        }
+      }
+    }
+  }
+  return maths.round_div(sick * 100, possible)
+}
+
+fn sample() -> List<Request> {
+  return [
+    Request { employee: 1, kind: Kind.Vacation, from: 9501, to: 9509, answer: Answer.Granted },
+    Request { employee: 2, kind: Kind.Vacation, from: 9508, to: 9512, answer: Answer.Waiting },
+    Request { employee: 3, kind: Kind.Sick, from: 9515, to: 9519, answer: Answer.Granted },
+  ]
+}
+
+test "days of leave" {
+  assert workdays(sample()[0]) == 7
+  assert taken(sample(), 1, 2026) == 7
+  assert remaining(sample(), staff.sample()[0], 9510) == 21
+  assert is_absent(sample(), 1, 9505)
+  assert !is_absent(sample(), 2, 9508)
+}
+
+test "decisions" {
+  let no = decide(sample()[1], sample(), staff.sample())
+  assert answer_text(no) == "vacation from 2026-01-12 to 2026-01-16: refused, too many people are away"
+  var later = sample()[1]
+  later.from = 9510
+  assert decide(later, sample(), staff.sample()).answer == Answer.Granted
+  later.to = 9560
+  assert decide(later, sample(), staff.sample()).answer == Answer.Refused("not enough days left")
+}
+
+test "sick days" {
+  assert sick_rate(sample(), staff.sample(), periods.of_day(9501)) == 6
+}

@@ -1,0 +1,151 @@
+// Gates for trucks.
+record Slot {
+  gate: Int,
+  day: Int,
+  span: clocks.Span,
+  who: Str,
+  pallets: Int,
+}
+
+const GATES: Int = 3
+
+const OPENS: Int = 360
+
+const CLOSES: Int = 1200
+
+fn minutes_for(pallets: Int) -> Int
+  doc "Ten minutes for the papers and three for each pallet, in steps of 15 minutes."
+{
+  return maths.ceil_div(10 + pallets * 3, 15) * 15
+}
+
+fn on_day(all: List<Slot>, day: Int) -> List<Slot> {
+  var out: List<Slot> = []
+  for slot in all {
+    if slot.day == day {
+      out = push(out, slot)
+    }
+  }
+  return out
+}
+
+fn at_gate(all: List<Slot>, gate: Int) -> List<Slot> {
+  var out: List<Slot> = []
+  for slot in all {
+    if slot.gate == gate {
+      out = push(out, slot)
+    }
+  }
+  return out
+}
+
+fn pallets_on(all: List<Slot>, day: Int) -> Int {
+  var sum = 0
+  for slot in all {
+    sum = sum + (if slot.day == day { slot.pallets } else { 0 })
+  }
+  return sum
+}
+
+fn is_free(all: List<Slot>, gate: Int, day: Int, span: clocks.Span) -> Bool {
+  if span.from < OPENS || span.to > CLOSES {
+    return false
+  }
+  for slot in at_gate(on_day(all, day), gate) {
+    if clocks.overlap(slot.span, span) > 0 {
+      return false
+    }
+  }
+  return true
+}
+
+fn book(all: List<Slot>, who: Str, pallets: Int, day: Int, wish: Int) -> Option<Slot>
+  doc "The first free slot at or after the wished time, at any gate."
+{
+  let long = minutes_for(pallets)
+  var from = wish
+  while from + long <= CLOSES {
+    for gate in range(1, GATES + 1) {
+      let span = clocks.Span { from: from, to: from + long }
+      if is_free(all, gate, day, span) {
+        return Some(Slot { gate: gate, day: day, span: span, who: who, pallets: pallets })
+      }
+    }
+    from = from + 15
+  }
+  return None
+}
+
+fn busy_percent(all: List<Slot>, day: Int) -> Int {
+  var used = 0
+  for slot in on_day(all, day) {
+    used = used + clocks.length(slot.span)
+  }
+  return maths.round_div(used * 100, GATES * (CLOSES - OPENS))
+}
+
+fn plan(all: List<Slot>, day: Int) -> Str {
+  var rows = ["Gates on " + dates.show(day)]
+  for gate in range(1, GATES + 1) {
+    for slot in at_gate(on_day(all, day), gate) {
+      rows = push(
+        rows,
+        "gate " + str(gate) + " " + clocks.span_text(slot.span) + " " + slot.who + ", " + fmt.plural(slot.pallets, "pallet"),
+      )
+    }
+  }
+  return join(rows, "\n")
+}
+
+fn sample() -> List<Slot> {
+  return [
+    Slot {
+      gate: 1,
+      day: 9501,
+      span: clocks.Span { from: 480, to: 540 },
+      who: "Steel",
+      pallets: 15,
+    },
+    Slot {
+      gate: 2,
+      day: 9501,
+      span: clocks.Span { from: 480, to: 510 },
+      who: "Quick",
+      pallets: 1,
+    },
+    Slot {
+      gate: 3,
+      day: 9501,
+      span: clocks.Span { from: 360, to: 600 },
+      who: "Post",
+      pallets: 70,
+    },
+  ]
+}
+
+test "booking a gate" {
+  assert minutes_for(15) == 60
+  match book(sample(), "Ada", 5, 9501, 480) {
+    None => {
+      assert false
+    }
+    Some(slot) => {
+      assert slot.gate == 2 && slot.span.from == 510
+    }
+  }
+  match book(sample(), "Ada", 5, 9502, 480) {
+    None => {
+      assert false
+    }
+    Some(slot) => {
+      assert slot.gate == 1
+    }
+  }
+  assert book(sample(), "Ada", 5, 9501, 1190) == None
+}
+
+test "the plan of the gates" {
+  assert busy_percent(sample(), 9501) == 13
+  assert pallets_on(sample(), 9501) == 86
+  assert split(plan(sample(), 9501), "\n")[2] == "gate 2 08:00-08:30 Quick, 1 pallet"
+}

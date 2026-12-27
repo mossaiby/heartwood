@@ -1,0 +1,1 @@
+Give the function `fmt.money` a second parameter, `group`, of type `Str`. It is put between groups of three digits before the decimal point, counted from the right: with `","`, 123456789 cents are shown as `1,234,567.89`. All existing calls should pass an empty text, so nothing else changes.

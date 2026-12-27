@@ -1,0 +1,117 @@
+// Turns what happens in the business into ledger entries.
+fn of_invoice(invoice: invoices.Invoice) -> List<ledger.Entry> {
+  let note = "invoice " + str(invoice.number)
+  var out = [ledger.entry(invoice.day, accounts.RECEIVABLES, accounts.SALES, invoice.net, note)]
+  if invoice.tax > 0 {
+    out = push(out, ledger.entry(invoice.day, accounts.RECEIVABLES, accounts.TAX_DUE, invoice.tax, note))
+  }
+  if invoice.shipping > 0 {
+    out = push(
+      out,
+      ledger.entry(invoice.day, accounts.RECEIVABLES, accounts.SHIPPING_INCOME, invoice.shipping, note),
+    )
+  }
+  match invoice.state {
+    Paid(day) => {
+      out = push(
+        out,
+        ledger.entry(day, accounts.BANK, accounts.RECEIVABLES, invoices.total(invoice), note + " paid"),
+      )
+    }
+    Overdue(_) => {
+      if invoices.fees(invoice) > 0 {
+        out = push(
+          out,
+          ledger.entry(
+            invoices.due_day(invoice),
+            accounts.RECEIVABLES,
+            accounts.FEES,
+            invoices.fees(invoice),
+            note + " fees",
+          ),
+        )
+      }
+    }
+    Unpaid => {
+    }
+  }
+  return out
+}
+
+fn of_invoices(all: List<invoices.Invoice>) -> List<ledger.Entry> {
+  var out: List<ledger.Entry> = []
+  for invoice in all {
+    out = concat(out, of_invoice(invoice))
+  }
+  return out
+}
+
+fn of_purchase(purchase: purchases.Purchase, catalogue: List<items.Item>) -> List<ledger.Entry> {
+  let cost = purchases.cost([purchase], catalogue)
+  return if cost == 0 {
+    []
+  } else {
+    [ledger.entry(purchase.arrives, accounts.STOCK, accounts.PAYABLES, cost, purchase.supplier)]
+  }
+}
+
+fn of_move(move: stock.Move, catalogue: List<items.Item>) -> List<ledger.Entry>
+  doc "Goods that leave the shelf become an expense."
+{
+  match items.by_code(catalogue, move.code) {
+    None => {
+      return []
+    }
+    Some(item) => {
+      let cost = purchases.unit_cost(item) * move.qty
+      if cost <= 0 {
+        return []
+      }
+      // deliveries are booked with the purchase, and counting is booked by the stocktake
+      return match move.cause {
+        Picked => [ledger.entry(move.day, accounts.GOODS, accounts.STOCK, cost, "picked " + move.code)]
+        Damaged => [ledger.entry(move.day, accounts.WASTE, accounts.STOCK, cost, "damaged " + move.code)]
+        Returned => [ledger.entry(move.day, accounts.STOCK, accounts.GOODS, cost, "returned " + move.code)]
+        Received => []
+        Counted => []
+      }
+    }
+  }
+}
+
+fn of_moves(all: List<stock.Move>, catalogue: List<items.Item>) -> List<ledger.Entry> {
+  var out: List<ledger.Entry> = []
+  for move in all {
+    out = concat(out, of_move(move, catalogue))
+  }
+  return out
+}
+
+fn of_parcels(all: List<parcels.Parcel>, day: Int) -> List<ledger.Entry> {
+  let cost = parcels.total_cost(all)
+  return if cost == 0 {
+    []
+  } else {
+    [ledger.entry(day, accounts.FREIGHT, accounts.PAYABLES, cost, "freight")]
+  }
+}
+
+fn everything(bills: List<invoices.Invoice>, moves: List<stock.Move>, catalogue: List<items.Item>) -> List<ledger.Entry> {
+  return concat(of_invoices(bills), of_moves(moves, catalogue))
+}
+
+test "invoices are booked" {
+  let all = of_invoice(samples.invoice())
+  assert len(all) == 3
+  assert ledger.balance_of(all, accounts.RECEIVABLES) == 5841
+  let paid = of_invoice(invoices.pay(samples.invoice(), 9510))
+  assert ledger.balance_of(paid, accounts.RECEIVABLES) == 0
+  assert ledger.balance_of(paid, accounts.BANK) == 5841
+}
+
+test "goods are booked" {
+  let all = of_moves(samples.moves(), samples.catalogue())
+  assert ledger.balance_of(all, accounts.GOODS) == 2580
+  assert ledger.balance_of(all, accounts.WASTE) == 750
+  assert ledger.problems(everything([samples.invoice()], samples.moves(), samples.catalogue())) == []
+}

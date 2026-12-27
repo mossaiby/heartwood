@@ -1,0 +1,183 @@
+// Open jobs and the people who apply.
+enum Stage {
+  New,
+  Invited(Int),
+  Offered(Int),
+  Hired,
+  Rejected(Str),
+}
+
+record Job {
+  id: Int,
+  title: Str,
+  needs: List<Str>,
+  center: Int,
+  budget: Int,
+}
+
+record Applicant {
+  name: Str,
+  job: Int,
+  knows: List<Str>,
+  wish: Int,
+  stage: Stage,
+}
+
+fn stage_name(stage: Stage) -> Str {
+  return match stage {
+    New => "new"
+    Invited(day) => "invited for " + dates.show(day)
+    Offered(cents) => "offered " + fmt.money(cents)
+    Hired => "hired"
+    Rejected(reason) => "rejected: " + reason
+  }
+}
+
+fn is_open(stage: Stage) -> Bool {
+  return match stage {
+    New => true
+    Invited(_) => true
+    Offered(_) => true
+    Hired => false
+    Rejected(_) => false
+  }
+}
+
+fn score(applicant: Applicant, job: Job) -> Int
+  doc "Percent of the needed skills, less one point for each percent above the budget."
+{
+  var hits = 0
+  for need in job.needs {
+    if contains(applicant.knows, need) {
+      hits = hits + 1
+    }
+  }
+  let fit = if len(job.needs) == 0 { 100 } else { hits * 100 / len(job.needs) }
+  return max(0, fit - max(0, maths.growth(job.budget, applicant.wish)))
+}
+
+fn job_by_id(all: List<Job>, id: Int) -> Option<Job> {
+  for job in all {
+    if job.id == id {
+      return Some(job)
+    }
+  }
+  return None
+}
+
+fn for_job(all: List<Applicant>, job: Int) -> List<Applicant> {
+  var out: List<Applicant> = []
+  for applicant in all {
+    if applicant.job == job {
+      out = push(out, applicant)
+    }
+  }
+  return out
+}
+
+fn open_count(all: List<Applicant>) -> Int {
+  var count = 0
+  for applicant in all {
+    if is_open(applicant.stage) {
+      count = count + 1
+    }
+  }
+  return count
+}
+
+fn best(all: List<Applicant>, job: Job) -> Option<Applicant> {
+  var found: Option<Applicant> = None
+  var most = 0
+  for applicant in for_job(all, job.id) {
+    if is_open(applicant.stage) && score(applicant, job) > most {
+      most = score(applicant, job)
+      found = Some(applicant)
+    }
+  }
+  return found
+}
+
+fn offer(applicant: Applicant, job: Job) -> Applicant
+  doc "Offer the wish of the applicant, but never more than the budget."
+{
+  var out = applicant
+  if is_open(applicant.stage) {
+    out.stage = Stage.Offered(min(applicant.wish, job.budget))
+  }
+  return out
+}
+
+fn hire(applicant: Applicant, job: Job, id: Int, day: Int) -> Option<staff.Employee> {
+  return match applicant.stage {
+    Offered(cents) => Some(
+      staff.Employee {
+        id: id,
+        name: applicant.name,
+        role: staff.Role.Worker,
+        pay: staff.Pay.Monthly(cents),
+        center: job.center,
+        week: 2400,
+        since: day,
+        left: None,
+      },
+    )
+    _ => None
+  }
+}
+
+fn answer(applicant: Applicant, job: Job) -> Str {
+  let head = "Dear " + applicant.name + ", "
+  return match applicant.stage {
+    New => head + "we have received your application as " + job.title + "."
+    Invited(day) => head + "we would like to meet you on " + dates.show(day) + "."
+    Offered(cents) => head + "we offer you the job as " + job.title + " for " + fmt.money(cents) + " a month."
+    Hired => head + "welcome!"
+    Rejected(_) => head + "we have chosen somebody else as " + job.title + "."
+  }
+}
+
+fn sample_job() -> Job {
+  return Job { id: 7, title: "welder", needs: ["welding", "drawing"], center: 10, budget: 300000 }
+}
+
+fn sample() -> List<Applicant> {
+  return [
+    Applicant { name: "Ina", job: 7, knows: ["welding"], wish: 280000, stage: Stage.New },
+    Applicant {
+      name: "Olaf",
+      job: 7,
+      knows: ["welding", "drawing"],
+      wish: 330000,
+      stage: Stage.Invited(9510),
+    },
+    Applicant {
+      name: "Pia",
+      job: 7,
+      knows: ["welding", "drawing"],
+      wish: 300000,
+      stage: Stage.Rejected("too late"),
+    },
+  ]
+}
+
+test "choosing" {
+  assert score(sample()[0], sample_job()) == 50
+  assert score(sample()[1], sample_job()) == 90
+  assert best(sample(), sample_job()) == Some(sample()[1])
+  assert open_count(sample()) == 2
+}
+
+test "hiring" {
+  let chosen = offer(sample()[1], sample_job())
+  assert stage_name(chosen.stage) == "offered 3000.00"
+  match hire(chosen, sample_job(), 9, 9550) {
+    None => {
+      assert false
+    }
+    Some(employee) => {
+      assert staff.badge(employee) == "O-09 worker"
+    }
+  }
+  assert hire(sample()[0], sample_job(), 9, 9550) == None
+  assert answer(sample()[1], sample_job()) == "Dear Olaf, we would like to meet you on 2026-01-14."
+}

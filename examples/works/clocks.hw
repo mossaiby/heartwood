@@ -1,0 +1,93 @@
+// Times of day, in minutes since midnight. A time after midnight can be larger than one day.
+const DAY: Int = 1440
+
+const NIGHT_FROM: Int = 1320
+
+const NIGHT_TO: Int = 360
+
+record Span {
+  from: Int,
+  to: Int,
+}
+
+fn at(hour: Int, minute: Int) -> Int {
+  return hour * 60 + minute
+}
+
+fn show(minutes: Int) -> Str
+  doc "For example 07:30."
+{
+  let inside = minutes % DAY
+  return fmt.two_digits(inside / 60) + ":" + fmt.two_digits(inside % 60)
+}
+
+fn parse(s: Str) -> Option<Int> {
+  let parts = split(s, ":")
+  if len(parts) != 2 {
+    return None
+  }
+  let hour = dates.number(parts[0])
+  let minute = dates.number(parts[1])
+  if hour < 0 || hour > 23 || minute < 0 || minute > 59 {
+    return None
+  }
+  return Some(at(hour, minute))
+}
+
+fn length(span: Span) -> Int
+  doc "Minutes in a span. One that ends before it starts goes past midnight."
+{
+  return if span.to >= span.from { span.to - span.from } else { span.to + DAY - span.from }
+}
+
+fn overlap(a: Span, b: Span) -> Int
+  doc "Minutes that two spans have in common. Neither may go past midnight."
+{
+  return max(0, min(a.to, b.to) - max(a.from, b.from))
+}
+
+fn pieces(span: Span) -> List<Span>
+  doc "Cut a span at midnight, so that no piece goes past it."
+{
+  return if span.to >= span.from {
+    [span]
+  } else {
+    [Span { from: span.from, to: DAY }, Span { from: 0, to: span.to }]
+  }
+}
+
+fn night_minutes(span: Span) -> Int
+  doc "Minutes between 22:00 and 06:00."
+{
+  var sum = 0
+  for piece in pieces(span) {
+    sum = sum + overlap(piece, Span { from: NIGHT_FROM, to: DAY }) + overlap(piece, Span { from: 0, to: NIGHT_TO })
+  }
+  return sum
+}
+
+fn hours_text(minutes: Int) -> Str
+  doc "A duration, for example 7h 30m."
+{
+  let rest = minutes % 60
+  return str(minutes / 60) + "h" + (if rest == 0 { "" } else { " " + str(rest) + "m" })
+}
+
+fn span_text(span: Span) -> Str {
+  return show(span.from) + "-" + show(span.to)
+}
+
+test "times" {
+  assert show(at(7, 5)) == "07:05"
+  assert parse("23:59") == Some(1439)
+  assert parse("24:00") == None
+  assert hours_text(450) == "7h 30m"
+  assert hours_text(120) == "2h"
+}
+
+test "spans" {
+  assert length(Span { from: at(22, 0), to: at(6, 0) }) == 480
+  assert night_minutes(Span { from: at(20, 0), to: at(2, 0) }) == 240
+  assert night_minutes(Span { from: at(5, 0), to: at(13, 0) }) == 60
+  assert span_text(Span { from: 480, to: 1020 }) == "08:00-17:00"
+}

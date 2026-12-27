@@ -1,0 +1,142 @@
+// Guessing what will be sold.
+record Sale {
+  code: Str,
+  month: periods.Month,
+  qty: Int,
+}
+
+enum Trend {
+  Rising,
+  Falling,
+  Steady,
+}
+
+fn of_orders(all: List<orders.Order>) -> List<Sale>
+  doc "Sales by month from orders that count."
+{
+  var out: List<Sale> = []
+  for order in all {
+    if reports.counts(order.status) {
+      for line in order.lines {
+        out = add(out, line.code, periods.of_day(order.day), line.qty)
+      }
+    }
+  }
+  return out
+}
+
+fn add(all: List<Sale>, code: Str, month: periods.Month, qty: Int) -> List<Sale> {
+  var out = all
+  for i in range(0, len(all)) {
+    if all[i].code == code && all[i].month == month {
+      out[i].qty = all[i].qty + qty
+      return out
+    }
+  }
+  return push(all, Sale { code: code, month: month, qty: qty })
+}
+
+fn sold(all: List<Sale>, code: Str, month: periods.Month) -> Int {
+  for sale in all {
+    if sale.code == code && sale.month == month {
+      return sale.qty
+    }
+  }
+  return 0
+}
+
+fn history(all: List<Sale>, code: Str, last: periods.Month, count: Int) -> List<Int>
+  doc "Sales of some months, oldest first, ending with `last`."
+{
+  var out: List<Int> = []
+  for i in range(0, count) {
+    out = push(out, sold(all, code, periods.plus(last, i + 1 - count)))
+  }
+  return out
+}
+
+fn smooth(numbers: List<Int>, weight: Int) -> Int
+  doc "Exponential smoothing. The weight of a new number is in percent."
+{
+  if len(numbers) == 0 {
+    return 0
+  }
+  var level = numbers[0] * 100
+  for n in slice(numbers, 1, len(numbers)) {
+    level = (level * (100 - weight) + n * 100 * weight) / 100
+  }
+  return maths.round_div(level, 100)
+}
+
+fn trend(numbers: List<Int>) -> Trend
+  doc "Compares the second half with the first. Ten percent either way is steady."
+{
+  let half = len(numbers) / 2
+  let change = maths.growth(
+    maths.total(slice(numbers, 0, half)),
+    maths.total(slice(numbers, len(numbers) - half, len(numbers))),
+  )
+  return if change > 10 { Trend.Rising } else if change < -10 { Trend.Falling } else { Trend.Steady }
+}
+
+fn trend_name(t: Trend) -> Str {
+  return match t {
+    Rising => "rising"
+    Falling => "falling"
+    Steady => "steady"
+  }
+}
+
+fn season(all: List<Sale>, code: Str, month: periods.Month) -> Int
+  doc "Last year's sales in this month, in percent of that year's average month. 100 without data."
+{
+  let before = periods.Month { year: month.year - 1, month: 12 }
+  let year = maths.total(history(all, code, before, 12))
+  return if year == 0 {
+    100
+  } else {
+    maths.round_div(sold(all, code, periods.plus(month, -12)) * 1200, year)
+  }
+}
+
+fn forecast(all: List<Sale>, code: Str, month: periods.Month) -> Int
+  doc "Smoothed sales of the last six months, adjusted for the season."
+{
+  return maths.share(smooth(history(all, code, periods.previous(month), 6), 40), season(all, code, month))
+}
+
+fn mistake(all: List<Sale>, code: Str, month: periods.Month) -> Int
+  doc "How far the forecast was from the real sales, in percent."
+{
+  return abs(maths.growth(sold(all, code, month), forecast(all, code, month)))
+}
+
+fn describe(all: List<Sale>, code: Str, month: periods.Month) -> Str {
+  return code + " in " + periods.name(month) + ": " + str(forecast(all, code, month)) + ", " + trend_name(trend(history(all, code, periods.previous(month), 6)))
+}
+
+fn sample() -> List<Sale> {
+  var out: List<Sale> = []
+  let start = periods.Month { year: 2025, month: 1 }
+  let numbers = [10, 10, 10, 10, 20, 20, 20, 10, 10, 10, 10, 10]
+  for i in range(0, len(numbers)) {
+    out = push(out, Sale { code: "T-100", month: periods.plus(start, i), qty: numbers[i] })
+  }
+  return out
+}
+
+test "history" {
+  let last = periods.Month { year: 2025, month: 12 }
+  assert history(sample(), "T-100", last, 3) == [10, 10, 10]
+  assert history(sample(), "X-1", last, 2) == [0, 0]
+  assert sold(of_orders(samples.all_orders()), "T-100", periods.of_day(9501)) == 12
+}
+
+test "forecasts" {
+  assert smooth([10, 20], 40) == 14
+  assert trend([10, 10, 10, 20]) == Trend.Rising
+  let may = periods.Month { year: 2026, month: 5 }
+  assert season(sample(), "T-100", may) == 160
+  assert forecast(sample(), "T-100", periods.Month { year: 2026, month: 1 }) == 9
+  assert describe(sample(), "T-100", periods.Month { year: 2026, month: 1 }) == "T-100 in January 2026: 9, falling"
+}

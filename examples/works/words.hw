@@ -1,0 +1,94 @@
+// More helpers for text.
+fn title(s: Str) -> Str
+  doc "Start every word with a capital letter."
+{
+  var out: List<Str> = []
+  for word in split(s, " ") {
+    out = push(out, capital(word))
+  }
+  return join(out, " ")
+}
+
+fn capital(word: Str) -> Str {
+  return if word == "" { "" } else { upper(slice(word, 0, 1)) + slice(word, 1, len(word)) }
+}
+
+fn initials(name: Str) -> Str {
+  var out = ""
+  for word in split(name, " ") {
+    if word != "" {
+      out = out + upper(slice(word, 0, 1))
+    }
+  }
+  return out
+}
+
+fn shorten(s: Str, width: Int) -> Str
+  doc "Cut a text that is too long and mark the cut with two dots."
+{
+  return if len(s) <= width { s } else { slice(s, 0, max(0, width - 2)) + ".." }
+}
+
+fn center(s: Str, width: Int) -> Str {
+  let left = max(0, width - len(s)) / 2
+  return fmt.pad_right(fmt.repeat(" ", left) + s, width)
+}
+
+fn wrap(s: Str, width: Int) -> List<Str>
+  doc "Break a text into lines between words."
+{
+  var out: List<Str> = []
+  var line = ""
+  for word in split(s, " ") {
+    if line == "" {
+      line = word
+    } else if len(line) + 1 + len(word) <= width {
+      line = line + " " + word
+    } else {
+      out = push(out, line)
+      line = word
+    }
+  }
+  return if line == "" { out } else { push(out, line) }
+}
+
+fn slug(s: Str) -> Str
+  doc "A text that can be part of a file name."
+{
+  return join(split(lower(trim(s)), " "), "-")
+}
+
+fn starts_with(s: Str, start: Str) -> Bool {
+  return len(s) >= len(start) && slice(s, 0, len(start)) == start
+}
+
+fn list_text(parts: List<Str>) -> Str
+  doc "For example `a, b and c`."
+{
+  if len(parts) == 0 {
+    return "nothing"
+  }
+  if len(parts) == 1 {
+    return parts[0]
+  }
+  return join(slice(parts, 0, len(parts) - 1), ", ") + " and " + parts[len(parts) - 1]
+}
+
+fn yes_no(b: Bool) -> Str {
+  return if b { "yes" } else { "no" }
+}
+
+test "words" {
+  assert title("north gate") == "North Gate"
+  assert initials("Ada de Boer") == "ADB"
+  assert shorten("warehouse", 6) == "ware.."
+  assert center("ab", 5) == " ab  "
+  assert slug(" Year End ") == "year-end"
+}
+
+test "lines and lists" {
+  assert wrap("the quick brown fox", 10) == ["the quick", "brown fox"]
+  assert list_text(["a", "b", "c"]) == "a, b and c"
+  assert list_text([]) == "nothing"
+  assert starts_with("T-100", "T-")
+}

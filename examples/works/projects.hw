@@ -1,0 +1,231 @@
+// Larger jobs that are made of tasks.
+enum State {
+  Waiting,
+  Active(Int),
+  Finished(Int),
+  Dropped,
+}
+
+record Task {
+  id: Int,
+  name: Str,
+  days: Int,
+  after: List<Int>,
+  who: Int,
+  state: State,
+}
+
+record Project {
+  id: Int,
+  name: Str,
+  customer: Int,
+  start: Int,
+  budget: Int,
+  tasks: List<Task>,
+}
+
+fn state_name(state: State) -> Str {
+  return match state {
+    Waiting => "waiting"
+    Active(percent) => str(percent) + "%"
+    Finished(day) => "finished on " + dates.show(day)
+    Dropped => "dropped"
+  }
+}
+
+fn is_closed(state: State) -> Bool {
+  return match state {
+    Finished(_) => true
+    Dropped => true
+    Waiting => false
+    Active(_) => false
+  }
+}
+
+fn task_by_id(all: List<Task>, id: Int) -> Option<Task> {
+  for task in all {
+    if task.id == id {
+      return Some(task)
+    }
+  }
+  return None
+}
+
+fn of_person(all: List<Task>, who: Int) -> List<Task> {
+  var out: List<Task> = []
+  for task in all {
+    if task.who == who && !is_closed(task.state) {
+      out = push(out, task)
+    }
+  }
+  return out
+}
+
+fn first_day(project: Project, task: Task) -> Int
+  doc "The earliest day a task can start: after everything it waits for."
+{
+  var day = project.start
+  for id in task.after {
+    match task_by_id(project.tasks, id) {
+      None => {
+      }
+      Some(before) => {
+        day = max(day, end_day(project, before))
+      }
+    }
+  }
+  return day
+}
+
+fn end_day(project: Project, task: Task) -> Int {
+  return match task.state {
+    Finished(day) => day
+    Dropped => first_day(project, task)
+    _ => dates.add_workdays(first_day(project, task), task.days)
+  }
+}
+
+fn finish(project: Project) -> Int {
+  var day = project.start
+  for task in project.tasks {
+    day = max(day, end_day(project, task))
+  }
+  return day
+}
+
+fn ready(project: Project) -> List<Task>
+  doc "Tasks that can be started now."
+{
+  var out: List<Task> = []
+  for task in project.tasks {
+    if task.state == State.Waiting {
+      var free = true
+      for id in task.after {
+        match task_by_id(project.tasks, id) {
+          None => {
+          }
+          Some(before) => {
+            if !is_closed(before.state) {
+              free = false
+            }
+          }
+        }
+      }
+      if free {
+        out = push(out, task)
+      }
+    }
+  }
+  return out
+}
+
+fn done_percent(project: Project) -> Int
+  doc "Weighted by the days of each task. Dropped tasks do not count."
+{
+  var days = 0
+  var done = 0
+  for task in project.tasks {
+    let part = match task.state {
+      Waiting => 0
+      Active(percent) => percent
+      Finished(_) => 100
+      Dropped => 0
+    }
+    if task.state != State.Dropped {
+      days = days + task.days
+      done = done + task.days * part
+    }
+  }
+  return maths.round_div(done, days)
+}
+
+fn critical(project: Project) -> List<Str>
+  doc "Tasks that delay the whole project if they take a day longer."
+{
+  var out: List<Str> = []
+  for i in range(0, len(project.tasks)) {
+    if !is_closed(project.tasks[i].state) {
+      var slower = project
+      slower.tasks[i].days = project.tasks[i].days + 1
+      if finish(slower) > finish(project) {
+        out = push(out, project.tasks[i].name)
+      }
+    }
+  }
+  return out
+}
+
+fn cost(project: Project, people: List<staff.Employee>) -> Int {
+  var sum = 0
+  for task in project.tasks {
+    match staff.by_id(people, task.who) {
+      None => {
+      }
+      Some(employee) => {
+        sum = sum + task.days * 8 * staff.hourly_cost(employee)
+      }
+    }
+  }
+  return sum
+}
+
+fn status(project: Project, people: List<staff.Employee>) -> Str {
+  let left = project.budget - cost(project, people)
+  return project.name + ": " + str(done_percent(project)) + "% done, ends " + dates.show(finish(project)) + ", " + (if left < 0 { fmt.money(-left) + " over budget" } else { fmt.money(left) + " left" })
+}
+
+fn plan(project: Project, people: List<staff.Employee>) -> Str {
+  let columns = [
+    tables.text_column("Task", 10),
+    tables.text_column("Who", 10),
+    tables.text_column("From", 10),
+    tables.text_column("To", 10),
+    tables.text_column("State", 22),
+  ]
+  var rows: List<List<Str>> = []
+  for task in project.tasks {
+    rows = push(
+      rows,
+      [
+        task.name,
+        staff.name_of(people, task.who),
+        dates.show(first_day(project, task)),
+        dates.show(end_day(project, task)),
+        state_name(task.state),
+      ],
+    )
+  }
+  return tables.draw(columns, rows)
+}
+
+fn sample() -> Project {
+  return Project {
+    id: 1,
+    name: "new gate",
+    customer: 2,
+    start: 9501,
+    budget: 300000,
+    tasks: [
+      Task { id: 1, name: "draw", days: 2, after: [], who: 1, state: State.Finished(9503) },
+      Task { id: 2, name: "weld", days: 5, after: [1], who: 2, state: State.Active(40) },
+      Task { id: 3, name: "paint", days: 1, after: [2], who: 2, state: State.Waiting },
+      Task { id: 4, name: "permit", days: 3, after: [1], who: 3, state: State.Waiting },
+    ],
+  }
+}
+
+test "project dates" {
+  let project = sample()
+  assert first_day(project, project.tasks[2]) == 9510
+  assert finish(project) == 9511
+  assert critical(project) == ["weld", "paint"]
+  assert ready(project) == [project.tasks[3]]
+  assert done_percent(project) == 36
+}
+
+test "project money" {
+  assert cost(sample(), staff.sample()) == 200856
+  assert status(sample(), staff.sample()) == "new gate: 36% done, ends 2026-01-15, 991.44 left"
+  assert len(of_person(sample().tasks, 2)) == 2
+  assert contains(plan(sample(), staff.sample()), "finished on 2026-01-07")
+}

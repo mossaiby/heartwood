@@ -1,0 +1,258 @@
+{
+  "type": 5,
+  "size": "large",
+  "program": "examples/works",
+  "checks": [
+    {
+      "signature": "fmt.money",
+      "is": "fn money(cents: Int, group: Str) -> Str"
+    }
+  ],
+  "solution": [
+    {
+      "file": "assets.hw",
+      "old": "    rows = push(rows, [asset.name, method_name(asset.method), fmt.money(book_value(asset, month))])",
+      "new": "    rows = push(rows, [asset.name, method_name(asset.method), fmt.money(book_value(asset, month), \"\")])"
+    },
+    {
+      "file": "banking.hw",
+      "old": "    Partial(number, missing) => \"invoice \" + str(number) + \" still lacks \" + fmt.money(missing)",
+      "new": "    Partial(number, missing) => \"invoice \" + str(number) + \" still lacks \" + fmt.money(missing, \"\")"
+    },
+    {
+      "file": "budgets.hw",
+      "old": "      out = push(out, str(line.account) + \" is \" + fmt.money(real - plan) + \" above the plan\")",
+      "new": "      out = push(out, str(line.account) + \" is \" + fmt.money(real - plan, \"\") + \" above the plan\")"
+    },
+    {
+      "file": "campaigns.hw",
+      "old": "    Voucher(cents, above) => fmt.money(cents) + \" off above \" + fmt.money(above)",
+      "new": "    Voucher(cents, above) => fmt.money(cents, \"\") + \" off above \" + fmt.money(above, \"\")"
+    },
+    {
+      "file": "centers.hw",
+      "old": "    rows = push(rows, [center.name, fmt.money(budget), fmt.money(used), light_name(light(used, budget))])",
+      "new": "    rows = push(\n      rows,\n      [center.name, fmt.money(budget, \"\"), fmt.money(used, \"\"), light_name(light(used, budget))],\n    )"
+    },
+    {
+      "file": "commissions.hw",
+      "old": "        fmt.money(amount(seller, bills, month)),",
+      "new": "        fmt.money(amount(seller, bills, month), \"\"),"
+    },
+    {
+      "file": "commissions.hw",
+      "old": "        fmt.money(sales(seller, bills, month)),",
+      "new": "        fmt.money(sales(seller, bills, month), \"\"),"
+    },
+    {
+      "file": "costing.hw",
+      "old": "      [\"material\", fmt.money(sheet.material), fmt.percent(sheet.material, all)],\n      [\"labour\", fmt.money(sheet.labour), fmt.percent(sheet.labour, all)],\n      [\"overhead\", fmt.money(sheet.overhead), fmt.percent(sheet.overhead, all)],\n      [\"total\", fmt.money(all), \"100%\"],\n      [\"price\", fmt.money(price(sheet, TARGET_MARGIN))],",
+      "new": "      [\"material\", fmt.money(sheet.material, \"\"), fmt.percent(sheet.material, all)],\n      [\"labour\", fmt.money(sheet.labour, \"\"), fmt.percent(sheet.labour, all)],\n      [\"overhead\", fmt.money(sheet.overhead, \"\"), fmt.percent(sheet.overhead, all)],\n      [\"total\", fmt.money(all, \"\"), \"100%\"],\n      [\"price\", fmt.money(price(sheet, TARGET_MARGIN), \"\")],"
+    },
+    {
+      "file": "costing.hw",
+      "old": "    \"buy, saves \" + fmt.money(sheet.material + sheet.labour - offer)",
+      "new": "    \"buy, saves \" + fmt.money(sheet.material + sheet.labour - offer, \"\")"
+    },
+    {
+      "file": "currencies.hw",
+      "old": "  return fmt.money(cents) + \" \" + code(currency)",
+      "new": "  return fmt.money(cents, \"\") + \" \" + code(currency)"
+    },
+    {
+      "file": "customers.hw",
+      "old": "  return customer.name + \", \" + tier_name(customer.tier) + \", credit \" + fmt.money(customer.credit)",
+      "new": "  return customer.name + \", \" + tier_name(customer.tier) + \", credit \" + fmt.money(customer.credit, \"\")"
+    },
+    {
+      "file": "customs.hw",
+      "old": "      line.tariff + \" \" + str(line.qty) + \" x \" + line.name + \", \" + str(line.weight) + \" g, \" + fmt.money(line.value),",
+      "new": "      line.tariff + \" \" + str(line.qty) + \" x \" + line.name + \", \" + str(line.weight) + \" g, \" + fmt.money(line.value, \"\"),"
+    },
+    {
+      "file": "dunning.hw",
+      "old": "      \"firm\" => \"Please pay \" + amount + \" now, including fees of \" + fmt.money(invoices.fees(invoice)) + \".\"",
+      "new": "      \"firm\" => \"Please pay \" + amount + \" now, including fees of \" + fmt.money(invoices.fees(invoice), \"\") + \".\""
+    },
+    {
+      "file": "dunning.hw",
+      "old": "  let amount = fmt.money(invoices.total(invoice))",
+      "new": "  let amount = fmt.money(invoices.total(invoice), \"\")"
+    },
+    {
+      "file": "expenses.hw",
+      "old": "  return \"Expenses of \" + employee.name + \"\\n\" + tables.draw(columns, push(rows, [\"\", \"total\", fmt.money(total(mine))]))",
+      "new": "  return \"Expenses of \" + employee.name + \"\\n\" + tables.draw(columns, push(rows, [\"\", \"total\", fmt.money(total(mine), \"\")]))"
+    },
+    {
+      "file": "expenses.hw",
+      "old": "      [dates.show(claim.day), kind_name(claim.kind), fmt.money(refund(claim)), remark(claim)],",
+      "new": "      [\n        dates.show(claim.day),\n        kind_name(claim.kind),\n        fmt.money(refund(claim), \"\"),\n        remark(claim),\n      ],"
+    },
+    {
+      "file": "expenses.hw",
+      "old": "    fmt.money(claim.amount - refund(claim)) + \" is above the limit\"",
+      "new": "    fmt.money(claim.amount - refund(claim), \"\") + \" is above the limit\""
+    },
+    {
+      "file": "fmt.hw",
+      "old": "  assert money(1250) == \"12.50\"\n  assert money(5) == \"0.05\"\n  assert money(-120) == \"-1.20\"",
+      "new": "  assert money(1250, \"\") == \"12.50\"\n  assert money(5, \"\") == \"0.05\"\n  assert money(-120, \"\") == \"-1.20\""
+    },
+    {
+      "file": "fmt.hw",
+      "old": "  return sign + str(abs(cents) / 100) + \".\" + two_digits(abs(cents) % 100)",
+      "new": "  var whole = str(abs(cents) / 100)\n  var groups = \"\"\n  while len(whole) > 3 {\n    groups = group + slice(whole, len(whole) - 3, len(whole)) + groups\n    whole = slice(whole, 0, len(whole) - 3)\n  }\n  return sign + whole + groups + \".\" + two_digits(abs(cents) % 100)"
+    },
+    {
+      "file": "fmt.hw",
+      "old": "fn money(cents: Int) -> Str",
+      "new": "fn money(cents: Int, group: Str) -> Str"
+    },
+    {
+      "file": "invoices.hw",
+      "old": "  rows = push(rows, \"Total    \" + fmt.pad_left(fmt.money(total(invoice)), 10))",
+      "new": "  rows = push(rows, \"Total    \" + fmt.pad_left(fmt.money(total(invoice), \"\"), 10))"
+    },
+    {
+      "file": "invoices.hw",
+      "old": "    rows = push(rows, \"Fees     \" + fmt.pad_left(fmt.money(fees(invoice)), 10))",
+      "new": "    rows = push(rows, \"Fees     \" + fmt.pad_left(fmt.money(fees(invoice), \"\"), 10))"
+    },
+    {
+      "file": "invoices.hw",
+      "old": "  rows = push(rows, \"Goods    \" + fmt.pad_left(fmt.money(invoice.net), 10))\n  rows = push(rows, \"Tax      \" + fmt.pad_left(fmt.money(invoice.tax), 10))\n  rows = push(rows, \"Shipping \" + fmt.pad_left(fmt.money(invoice.shipping), 10))",
+      "new": "  rows = push(rows, \"Goods    \" + fmt.pad_left(fmt.money(invoice.net, \"\"), 10))\n  rows = push(rows, \"Tax      \" + fmt.pad_left(fmt.money(invoice.tax, \"\"), 10))\n  rows = push(rows, \"Shipping \" + fmt.pad_left(fmt.money(invoice.shipping, \"\"), 10))"
+    },
+    {
+      "file": "items.hw",
+      "old": "  return item.code + \" \" + item.name + \" (\" + fmt.money(item.price) + \"/\" + unit_name(item.unit) + \")\"",
+      "new": "  return item.code + \" \" + item.name + \" (\" + fmt.money(item.price, \"\") + \"/\" + unit_name(item.unit) + \")\""
+    },
+    {
+      "file": "ledger.hw",
+      "old": "      dates.show(item.day) + \" \" + fmt.pad_right(item.note, 20) + fmt.pad_left(fmt.money(balance_of(seen, number)), 12),",
+      "new": "      dates.show(item.day) + \" \" + fmt.pad_right(item.note, 20) + fmt.pad_left(fmt.money(balance_of(seen, number), \"\"), 12),"
+    },
+    {
+      "file": "ledger.hw",
+      "old": "  return dates.show(item.day) + \" \" + accounts.name_of(item.debit) + \" from \" + accounts.name_of(item.credit) + \" \" + fmt.money(item.amount) + \": \" + item.note",
+      "new": "  return dates.show(item.day) + \" \" + accounts.name_of(item.debit) + \" from \" + accounts.name_of(item.credit) + \" \" + fmt.money(item.amount, \"\") + \": \" + item.note"
+    },
+    {
+      "file": "machines.hw",
+      "old": "      [machine.name, state_name(machine.state), str(machine.used / 60), fmt.money(machine.rate)],",
+      "new": "      [\n        machine.name,\n        state_name(machine.state),\n        str(machine.used / 60),\n        fmt.money(machine.rate, \"\"),\n      ],"
+    },
+    {
+      "file": "maintenance.hw",
+      "old": "  return join(push(rows, \"total \" + fmt.money(total_cost(of_machine(all, machine.id)))), \"\\n\")",
+      "new": "  return join(push(rows, \"total \" + fmt.money(total_cost(of_machine(all, machine.id)), \"\")), \"\\n\")"
+    },
+    {
+      "file": "maintenance.hw",
+      "old": "      dates.show(job.day) + \" \" + kind_name(job.kind) + \", \" + clocks.hours_text(job.minutes) + \", \" + fmt.money(job.cost),",
+      "new": "      dates.show(job.day) + \" \" + kind_name(job.kind) + \", \" + clocks.hours_text(job.minutes) + \", \" + fmt.money(job.cost, \"\"),"
+    },
+    {
+      "file": "payroll.hw",
+      "old": "      [\"base\", fmt.money(slip.base)],\n      [\"night work\", fmt.money(slip.night)],\n      [\"overtime\", fmt.money(slip.overtime)],\n      [\"allowance\", fmt.money(slip.allowance)],\n      [\"tax\", fmt.money(-slip.tax)],\n      [\"insurance\", fmt.money(-slip.insurance)],\n      [\"you get\", fmt.money(payout(slip))],",
+      "new": "      [\"base\", fmt.money(slip.base, \"\")],\n      [\"night work\", fmt.money(slip.night, \"\")],\n      [\"overtime\", fmt.money(slip.overtime, \"\")],\n      [\"allowance\", fmt.money(slip.allowance, \"\")],\n      [\"tax\", fmt.money(-slip.tax, \"\")],\n      [\"insurance\", fmt.money(-slip.insurance, \"\")],\n      [\"you get\", fmt.money(payout(slip), \"\")],"
+    },
+    {
+      "file": "projects.hw",
+      "old": "  return project.name + \": \" + str(done_percent(project)) + \"% done, ends \" + dates.show(finish(project)) + \", \" + (if left < 0 { fmt.money(-left) + \" over budget\" } else { fmt.money(left) + \" left\" })",
+      "new": "  return project.name + \": \" + str(done_percent(project)) + \"% done, ends \" + dates.show(finish(project)) + \", \" + (if left < 0 { fmt.money(-left, \"\") + \" over budget\" } else { fmt.money(left, \"\") + \" left\" })"
+    },
+    {
+      "file": "quotes.hw",
+      "old": "  return join(push(rows, \"total \" + fmt.money(total(quote, customer, catalogue))), \"\\n\")",
+      "new": "  return join(push(rows, \"total \" + fmt.money(total(quote, customer, catalogue), \"\")), \"\\n\")"
+    },
+    {
+      "file": "quotes.hw",
+      "old": "      fmt.pad_left(str(line.qty), 5) + \" \" + fmt.pad_right(items.name_of(catalogue, line.code), 12) + fmt.pad_left(fmt.money(orders.line_total(line, catalogue)), 10),",
+      "new": "      fmt.pad_left(str(line.qty), 5) + \" \" + fmt.pad_right(items.name_of(catalogue, line.code), 12) + fmt.pad_left(fmt.money(orders.line_total(line, catalogue), \"\"), 10),"
+    },
+    {
+      "file": "recruiting.hw",
+      "old": "    Offered(cents) => head + \"we offer you the job as \" + job.title + \" for \" + fmt.money(cents) + \" a month.\"",
+      "new": "    Offered(cents) => head + \"we offer you the job as \" + job.title + \" for \" + fmt.money(cents, \"\") + \" a month.\""
+    },
+    {
+      "file": "recruiting.hw",
+      "old": "    Offered(cents) => \"offered \" + fmt.money(cents)",
+      "new": "    Offered(cents) => \"offered \" + fmt.money(cents, \"\")"
+    },
+    {
+      "file": "refunds.hw",
+      "old": "  return head + \"we refund \" + fmt.money(amount(back, order, customer, catalogue)) + \" for \" + str(back.qty) + \" x \" + items.name_of(catalogue, back.code) + \" (\" + reason_name(back.reason) + \").\"",
+      "new": "  return head + \"we refund \" + fmt.money(amount(back, order, customer, catalogue), \"\") + \" for \" + str(back.qty) + \" x \" + items.name_of(catalogue, back.code) + \" (\" + reason_name(back.reason) + \").\""
+    },
+    {
+      "file": "reports.hw",
+      "old": "  return fmt.plural(sums.orders, \"order\") + \", \" + fmt.plural(sums.units, \"unit\") + \", \" + fmt.money(sums.net)",
+      "new": "  return fmt.plural(sums.orders, \"order\") + \", \" + fmt.plural(sums.units, \"unit\") + \", \" + fmt.money(sums.net, \"\")"
+    },
+    {
+      "file": "reports.hw",
+      "old": "        customer.name + \" owes \" + fmt.money(open) + \" (\" + fmt.percent(open, customer.credit) + \" of the credit)\",",
+      "new": "        customer.name + \" owes \" + fmt.money(open, \"\") + \" (\" + fmt.percent(open, customer.credit) + \" of the credit)\","
+    },
+    {
+      "file": "reports.hw",
+      "old": "      fmt.money(orders.subtotal(order, catalogue)),",
+      "new": "      fmt.money(orders.subtotal(order, catalogue), \"\"),"
+    },
+    {
+      "file": "risks.hw",
+      "old": "        fmt.money(remaining(risk)),",
+      "new": "        fmt.money(remaining(risk), \"\"),"
+    },
+    {
+      "file": "risks.hw",
+      "old": "    Insure(limit) => \"insured up to \" + fmt.money(limit)",
+      "new": "    Insure(limit) => \"insured up to \" + fmt.money(limit, \"\")"
+    },
+    {
+      "file": "statements.hw",
+      "old": "  return dates.show(day) + \"\\n\" + tables.draw(columns(), push(rows, [\"profit\", fmt.money(profit(part))]))",
+      "new": "  return dates.show(day) + \"\\n\" + tables.draw(columns(), push(rows, [\"profit\", fmt.money(profit(part), \"\")]))"
+    },
+    {
+      "file": "statements.hw",
+      "old": "  return periods.name(month) + \"\\n\" + tables.draw(columns(), push(rows, [\"profit\", fmt.money(profit(part))]))",
+      "new": "  return periods.name(month) + \"\\n\" + tables.draw(columns(), push(rows, [\"profit\", fmt.money(profit(part), \"\")]))"
+    },
+    {
+      "file": "statements.hw",
+      "old": "  return push(out, [\"total \" + accounts.kind_name(kind), fmt.money(ledger.kind_total(all, kind))])",
+      "new": "  return push(out, [\"total \" + accounts.kind_name(kind), fmt.money(ledger.kind_total(all, kind), \"\")])"
+    },
+    {
+      "file": "statements.hw",
+      "old": "      out = push(out, [account.name, fmt.money(amount)])",
+      "new": "      out = push(out, [account.name, fmt.money(amount, \"\")])"
+    },
+    {
+      "file": "suppliers.hw",
+      "old": "  return \"To \" + receipt.purchase.supplier + \": of \" + str(receipt.purchase.qty) + \" x \" + items.name_of(catalogue, receipt.purchase.code) + \", \" + str(receipt.bad) + \" were bad and \" + str(missing(receipt)) + \" were missing. Please pay back \" + fmt.money(cents) + \".\"",
+      "new": "  return \"To \" + receipt.purchase.supplier + \": of \" + str(receipt.purchase.qty) + \" x \" + items.name_of(catalogue, receipt.purchase.code) + \", \" + str(receipt.bad) + \" were bad and \" + str(missing(receipt)) + \" were missing. Please pay back \" + fmt.money(cents, \"\") + \".\""
+    },
+    {
+      "file": "taxes.hw",
+      "old": "      \"collected \" + fmt.pad_left(fmt.money(form.collected), 10),\n      \"paid      \" + fmt.pad_left(fmt.money(form.paid), 10),\n      \"due       \" + fmt.pad_left(fmt.money(due(form)), 10),",
+      "new": "      \"collected \" + fmt.pad_left(fmt.money(form.collected, \"\"), 10),\n      \"paid      \" + fmt.pad_left(fmt.money(form.paid, \"\"), 10),\n      \"due       \" + fmt.pad_left(fmt.money(due(form), \"\"), 10),"
+    },
+    {
+      "file": "tooling.hw",
+      "old": "    rows = push(rows, [tool.name, fmt.money(worth(tool)), state_name(tool.state, people)])",
+      "new": "    rows = push(rows, [tool.name, fmt.money(worth(tool), \"\"), state_name(tool.state, people)])"
+    },
+    {
+      "file": "waste.hw",
+      "old": "      rows = push(rows, [kind_name(kind), str(grams(part) / 1000) + \" kg\", fmt.money(total_cost(part))])",
+      "new": "      rows = push(\n        rows,\n        [kind_name(kind), str(grams(part) / 1000) + \" kg\", fmt.money(total_cost(part), \"\")],\n      )"
+    }
+  ]
+}

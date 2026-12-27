@@ -1,0 +1,25 @@
+fn rose() -> items.Item {
+  var out = samples.catalogue()[0]
+  out.code = "G-700"
+  out.name = "rose"
+  out.category = items.Category.Garden
+  return out
+}
+
+test "prices for the garden" {
+  assert items.category_name(items.Category.Garden) == "garden"
+  assert prices.quantity_percent(items.Category.Garden, 19) == 0
+  assert prices.quantity_percent(items.Category.Garden, 20) == 10
+  assert prices.quantity_percent(items.Category.Garden, 900) == 10
+  assert prices.tax_percent(items.Category.Garden) == 7
+  assert prices.tax_percent(items.Category.Tool) == 19
+}
+
+test "plants at the border and in the warehouse" {
+  assert customs.tariff(items.Category.Garden) == "0602"
+  assert customs.duty_percent("US", items.Category.Garden) == 8
+  assert customs.duty_percent("CH", items.Category.Garden) == 0
+  assert waste.kind_of(items.Category.Garden) == waste.Kind.Rest
+  assert bins.zone_for(rose()) == bins.Zone.Fast
+  assert bins.zone_for(samples.catalogue()[0]) == bins.Zone.Slow
+}

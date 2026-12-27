@@ -1,0 +1,24 @@
+{
+  "type": 3,
+  "size": "large",
+  "program": "examples/works",
+  "start": [
+    {
+      "file": "clocks.hw",
+      "old": "  var sum = 0\n  for piece in pieces(span) {\n    sum = sum + overlap(piece, Span { from: NIGHT_FROM, to: DAY }) + overlap(piece, Span { from: 0, to: NIGHT_TO })\n  }\n  return sum\n",
+      "new": "  let late = overlap(pieces(span)[0], Span { from: NIGHT_FROM, to: DAY })\n  return if span.to < span.from {\n    late + overlap(Span { from: 0, to: span.to }, Span { from: 0, to: NIGHT_TO })\n  } else {\n    late\n  }\n"
+    },
+    {
+      "file": "clocks.hw",
+      "old": "  assert night_minutes(Span { from: at(5, 0), to: at(13, 0) }) == 60\n",
+      "new": ""
+    }
+  ],
+  "solution": [
+    {
+      "file": "clocks.hw",
+      "old": "  let late = overlap(pieces(span)[0], Span { from: NIGHT_FROM, to: DAY })\n  return if span.to < span.from {\n    late + overlap(Span { from: 0, to: span.to }, Span { from: 0, to: NIGHT_TO })\n  } else {\n    late\n  }\n",
+      "new": "  var sum = 0\n  for piece in pieces(span) {\n    sum = sum + overlap(piece, Span { from: NIGHT_FROM, to: DAY }) + overlap(piece, Span { from: 0, to: NIGHT_TO })\n  }\n  return sum\n"
+    }
+  ]
+}

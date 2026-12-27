@@ -1,0 +1,202 @@
+// People who may become customers.
+enum Source {
+  Fair(Str),
+  Website,
+  Friend(Int),
+  Phone,
+}
+
+enum Stage {
+  Fresh,
+  Talking,
+  Offered(Int),
+  Won(Int),
+  Lost(Str),
+}
+
+record Lead {
+  id: Int,
+  name: Str,
+  source: Source,
+  stage: Stage,
+  value: Int,
+  seen: Int,
+  owner: Int,
+}
+
+fn source_name(source: Source, people: List<customers.Customer>) -> Str {
+  return match source {
+    Fair(name) => "fair " + name
+    Website => "website"
+    Friend(id) => "sent by " + customers.name_of(people, id)
+    Phone => "phone"
+  }
+}
+
+fn chance(stage: Stage) -> Int
+  doc "How likely a sale is, in percent."
+{
+  return match stage {
+    Fresh => 10
+    Talking => 30
+    Offered(_) => 60
+    Won(_) => 100
+    Lost(_) => 0
+  }
+}
+
+fn is_open(stage: Stage) -> Bool {
+  return match stage {
+    Won(_) => false
+    Lost(_) => false
+    _ => true
+  }
+}
+
+fn stage_name(stage: Stage) -> Str {
+  return match stage {
+    Fresh => "new"
+    Talking => "in talks"
+    Offered(quote) => "offer " + str(quote)
+    Won(customer) => "customer " + str(customer)
+    Lost(reason) => "lost: " + reason
+  }
+}
+
+fn of_owner(all: List<Lead>, owner: Int) -> List<Lead> {
+  var out: List<Lead> = []
+  for lead in all {
+    if lead.owner == owner && is_open(lead.stage) {
+      out = push(out, lead)
+    }
+  }
+  return out
+}
+
+fn forgotten(all: List<Lead>, today: Int) -> List<Lead>
+  doc "Nobody has talked to them for three weeks."
+{
+  var out: List<Lead> = []
+  for lead in all {
+    if is_open(lead.stage) && today - lead.seen > 21 {
+      out = push(out, lead)
+    }
+  }
+  return out
+}
+
+fn expected(all: List<Lead>) -> Int {
+  var sum = 0
+  for lead in all {
+    sum = sum + (if is_open(lead.stage) { maths.share(lead.value, chance(lead.stage)) } else { 0 })
+  }
+  return sum
+}
+
+fn contact(lead: Lead, day: Int) -> Lead {
+  var out = lead
+  out.seen = day
+  if lead.stage == Stage.Fresh {
+    out.stage = Stage.Talking
+  }
+  return out
+}
+
+fn to_customer(lead: Lead, id: Int, address: customers.Address) -> customers.Customer
+  doc "New customers start with a small credit."
+{
+  return customers.Customer {
+    id: id,
+    name: lead.name,
+    tier: customers.tier_for(0),
+    address: address,
+    credit: 20000,
+  }
+}
+
+fn won_by_source(all: List<Lead>, people: List<customers.Customer>) -> List<Str> {
+  var names: List<Str> = []
+  for lead in all {
+    let name = source_name(lead.source, people)
+    if !contains(names, name) {
+      names = push(names, name)
+    }
+  }
+  var out: List<Str> = []
+  for name in sort(names) {
+    var count = 0
+    var won = 0
+    for lead in all {
+      if source_name(lead.source, people) == name {
+        count = count + 1
+        match lead.stage {
+          Won(_) => {
+            won = won + 1
+          }
+          _ => {
+          }
+        }
+      }
+    }
+    out = push(out, name + ": " + str(won) + " of " + str(count))
+  }
+  return out
+}
+
+fn todo(all: List<Lead>, owner: staff.Employee, today: Int) -> Str {
+  var rows = [owner.name + ", " + fmt.plural(len(of_owner(all, owner.id)), "open lead")]
+  for lead in forgotten(of_owner(all, owner.id), today) {
+    rows = push(rows, "call " + lead.name + ", last seen " + dates.show(lead.seen))
+  }
+  return join(rows, "\n")
+}
+
+fn sample() -> List<Lead> {
+  return [
+    Lead {
+      id: 1,
+      name: "Nils",
+      source: Source.Fair("Hanover"),
+      stage: Stage.Fresh,
+      value: 100000,
+      seen: 9470,
+      owner: 1,
+    },
+    Lead {
+      id: 2,
+      name: "Orla",
+      source: Source.Website,
+      stage: Stage.Offered(1),
+      value: 50000,
+      seen: 9499,
+      owner: 1,
+    },
+    Lead {
+      id: 3,
+      name: "Cleo",
+      source: Source.Website,
+      stage: Stage.Won(3),
+      value: 80000,
+      seen: 9450,
+      owner: 2,
+    },
+    Lead {
+      id: 4,
+      name: "Paul",
+      source: Source.Friend(1),
+      stage: Stage.Lost("price"),
+      value: 20000,
+      seen: 9450,
+      owner: 2,
+    },
+  ]
+}
+
+test "leads" {
+  assert expected(sample()) == 40000
+  assert todo(sample(), staff.sample()[0], 9500) == "Mia Stone, 2 open leads\ncall Nils, last seen 2025-12-05"
+  assert forgotten([contact(sample()[0], 9500)], 9510) == []
+  assert stage_name(contact(sample()[0], 9500).stage) == "in talks"
+  assert won_by_source(sample(), samples.people()) == ["fair Hanover: 0 of 1", "sent by Ada: 0 of 1", "website: 1 of 2"]
+  assert customers.summary(to_customer(sample()[1], 9, samples.address("a", "b", "DE"))) == "Orla, basic, credit 200.00"
+}

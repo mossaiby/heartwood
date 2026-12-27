@@ -1,0 +1,170 @@
+// Double-entry bookkeeping. Every entry moves an amount from one account to another.
+record Entry {
+  day: Int,
+  debit: Int,
+  credit: Int,
+  amount: Int,
+  note: Str,
+  // cost centre, 0 for none
+  center: Int,
+}
+
+fn entry(day: Int, debit: Int, credit: Int, amount: Int, note: Str) -> Entry {
+  return Entry { day: day, debit: debit, credit: credit, amount: amount, note: note, center: 0 }
+}
+
+fn at_center(item: Entry, center: Int) -> Entry {
+  var out = item
+  out.center = center
+  return out
+}
+
+fn in_month(all: List<Entry>, month: periods.Month) -> List<Entry> {
+  var out: List<Entry> = []
+  for item in all {
+    if periods.contains_day(month, item.day) {
+      out = push(out, item)
+    }
+  }
+  return out
+}
+
+fn touching(all: List<Entry>, number: Int) -> List<Entry>
+  doc "All entries of one account."
+{
+  var out: List<Entry> = []
+  for item in all {
+    if item.debit == number || item.credit == number {
+      out = push(out, item)
+    }
+  }
+  return out
+}
+
+fn before(all: List<Entry>, day: Int) -> List<Entry> {
+  var out: List<Entry> = []
+  for item in all {
+    if item.day < day {
+      out = push(out, item)
+    }
+  }
+  return out
+}
+
+fn of_center(all: List<Entry>, center: Int) -> List<Entry> {
+  var out: List<Entry> = []
+  for item in all {
+    if item.center == center {
+      out = push(out, item)
+    }
+  }
+  return out
+}
+
+fn debits(all: List<Entry>, number: Int) -> Int {
+  var sum = 0
+  for item in all {
+    if item.debit == number {
+      sum = sum + item.amount
+    }
+  }
+  return sum
+}
+
+fn credits(all: List<Entry>, number: Int) -> Int {
+  var sum = 0
+  for item in all {
+    if item.credit == number {
+      sum = sum + item.amount
+    }
+  }
+  return sum
+}
+
+fn balance(all: List<Entry>, account: accounts.Account) -> Int
+  doc "The balance on the side where the account normally grows."
+{
+  let more = debits(all, account.number) - credits(all, account.number)
+  return if accounts.grows_with_debit(account.kind) { more } else { -more }
+}
+
+fn balance_of(all: List<Entry>, number: Int) -> Int {
+  return match accounts.by_number(accounts.chart(), number) {
+    Some(account) => balance(all, account)
+    None => 0
+  }
+}
+
+fn kind_total(all: List<Entry>, kind: accounts.Kind) -> Int {
+  var sum = 0
+  for account in accounts.of_kind(accounts.chart(), kind) {
+    sum = sum + balance(all, account)
+  }
+  return sum
+}
+
+fn problems(all: List<Entry>) -> List<Str>
+  doc "Entries that cannot be right."
+{
+  var out: List<Str> = []
+  for item in all {
+    if item.amount <= 0 {
+      out = push(out, item.note + ": the amount must be positive")
+    }
+    if item.debit == item.credit {
+      out = push(out, item.note + ": both sides are the same account")
+    }
+    for number in [item.debit, item.credit] {
+      if accounts.by_number(accounts.chart(), number) == None {
+        out = push(out, item.note + ": there is no account " + str(number))
+      }
+    }
+  }
+  return out
+}
+
+fn show(item: Entry) -> Str {
+  return dates.show(item.day) + " " + accounts.name_of(item.debit) + " from " + accounts.name_of(item.credit) + " " + fmt.money(item.amount) + ": " + item.note
+}
+
+fn sheet(all: List<Entry>, number: Int) -> List<Str>
+  doc "The entries of one account with the balance after each."
+{
+  var out: List<Str> = []
+  var seen: List<Entry> = []
+  for item in touching(all, number) {
+    seen = push(seen, item)
+    out = push(
+      out,
+      dates.show(item.day) + " " + fmt.pad_right(item.note, 20) + fmt.pad_left(fmt.money(balance_of(seen, number)), 12),
+    )
+  }
+  return out
+}
+
+fn sample() -> List<Entry> {
+  return [
+    entry(9497, accounts.BANK, accounts.CAPITAL, 1000000, "start"),
+    entry(9501, accounts.STOCK, accounts.PAYABLES, 200000, "steel"),
+    entry(9510, accounts.PAYABLES, accounts.BANK, 150000, "part payment"),
+    at_center(entry(9530, accounts.WAGES, accounts.BANK, 80000, "wages"), 10),
+  ]
+}
+
+test "balances" {
+  assert balance_of(sample(), accounts.BANK) == 770000
+  assert balance_of(sample(), accounts.PAYABLES) == 50000
+  assert kind_total(sample(), accounts.Kind.Asset) == 970000
+  assert len(in_month(sample(), periods.of_day(9501))) == 3
+  assert len(of_center(sample(), 10)) == 1
+}
+
+test "sheets" {
+  assert show(sample()[0]) == "2026-01-01 bank from capital 10000.00: start"
+  assert sheet(sample(), accounts.PAYABLES)[1] == "2026-01-14 part payment              500.00"
+}
+
+test "impossible entries" {
+  assert problems(sample()) == []
+  assert len(problems([entry(1, 7, 7, 0, "x")])) == 4
+}

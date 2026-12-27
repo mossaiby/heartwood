@@ -1,0 +1,126 @@
+// Cost centres and their budgets.
+record Center {
+  id: Int,
+  name: Str,
+  head: Int,
+}
+
+record Budget {
+  center: Int,
+  year: Int,
+  amount: Int,
+}
+
+enum Light {
+  Green,
+  Yellow,
+  Red,
+}
+
+fn by_id(all: List<Center>, id: Int) -> Option<Center> {
+  for center in all {
+    if center.id == id {
+      return Some(center)
+    }
+  }
+  return None
+}
+
+fn budget_total(all: List<Budget>, year: Int) -> Int {
+  var sum = 0
+  for budget in all {
+    sum = sum + (if budget.year == year { budget.amount } else { 0 })
+  }
+  return sum
+}
+
+fn budget_of(all: List<Budget>, center: Int, year: Int) -> Int {
+  var sum = 0
+  for budget in all {
+    if budget.center == center && budget.year == year {
+      sum = sum + budget.amount
+    }
+  }
+  return sum
+}
+
+fn spent(all: List<ledger.Entry>, center: Int, year: Int) -> Int
+  doc "All expenses of a cost centre in a year."
+{
+  var sum = 0
+  for item in ledger.of_center(all, center) {
+    if periods.of_day(item.day).year == year {
+      match accounts.by_number(accounts.chart(), item.debit) {
+        None => {
+        }
+        Some(account) => {
+          if account.kind == accounts.Kind.Expense {
+            sum = sum + item.amount
+          }
+        }
+      }
+    }
+  }
+  return sum
+}
+
+fn light(used: Int, budget: Int) -> Light {
+  if used > budget {
+    return Light.Red
+  }
+  return if used * 100 > budget * 90 { Light.Yellow } else { Light.Green }
+}
+
+fn light_name(color: Light) -> Str {
+  return match color {
+    Green => "ok"
+    Yellow => "nearly used up"
+    Red => "overspent"
+  }
+}
+
+fn report(centers_: List<Center>, budgets: List<Budget>, all: List<ledger.Entry>, year: Int) -> Str {
+  let columns = [
+    tables.text_column("Centre", 12),
+    tables.number_column("Budget", 11),
+    tables.number_column("Spent", 11),
+    tables.text_column("State", 14),
+  ]
+  var rows: List<List<Str>> = []
+  for center in centers_ {
+    let budget = budget_of(budgets, center.id, year)
+    let used = spent(all, center.id, year)
+    rows = push(rows, [center.name, fmt.money(budget), fmt.money(used), light_name(light(used, budget))])
+  }
+  return tables.draw(columns, rows)
+}
+
+fn forecast(used: Int, month: periods.Month) -> Int
+  doc "What will be spent in the whole year if it goes on like this. The month is the last full one."
+{
+  return maths.round_div(used * 12, month.month)
+}
+
+fn sample() -> List<Center> {
+  return [Center { id: 10, name: "workshop", head: 1 }, Center { id: 20, name: "office", head: 2 }]
+}
+
+fn sample_budgets() -> List<Budget> {
+  return [
+    Budget { center: 10, year: 2026, amount: 85000 },
+    Budget { center: 20, year: 2026, amount: 50000 },
+  ]
+}
+
+test "budgets" {
+  assert budget_of(sample_budgets(), 10, 2026) == 85000
+  assert spent(ledger.sample(), 10, 2026) == 80000
+  assert light(80000, 85000) == Light.Yellow
+  assert light(85001, 85000) == Light.Red
+  assert forecast(30000, periods.Month { year: 2026, month: 3 }) == 120000
+}
+
+test "budget report" {
+  let rows = split(report(sample(), sample_budgets(), ledger.sample(), 2026), "\n")
+  assert rows[2] == "workshop          850.00      800.00 nearly used up"
+}

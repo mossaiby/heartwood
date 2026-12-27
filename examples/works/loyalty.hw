@@ -1,0 +1,176 @@
+// Points for good customers.
+enum Reason {
+  Bought(Int),
+  Spent(Str),
+  Expired,
+  Gift,
+}
+
+record Points {
+  customer: Int,
+  count: Int,
+  reason: Reason,
+  day: Int,
+}
+
+record Reward {
+  name: Str,
+  price: Int,
+  tier: customers.Tier,
+}
+
+const CENTS_PER_POINT: Int = 100
+
+const VALID_DAYS: Int = 730
+
+fn reason_text(reason: Reason) -> Str {
+  return match reason {
+    Bought(order) => "order " + str(order)
+    Spent(what) => what
+    Expired => "expired"
+    Gift => "a gift from us"
+  }
+}
+
+fn factor(tier: customers.Tier) -> Int
+  doc "Points in percent of the normal number."
+{
+  return match tier {
+    Basic => 100
+    Silver => 125
+    Gold => 150
+  }
+}
+
+fn earn(order: orders.Order, customer: customers.Customer, catalogue: List<items.Item>) -> Points {
+  let normal = orders.net(order, customer, catalogue) / CENTS_PER_POINT
+  return Points {
+    customer: customer.id,
+    count: normal * factor(customer.tier) / 100,
+    reason: Reason.Bought(order.id),
+    day: order.day,
+  }
+}
+
+fn of_customer(all: List<Points>, customer: Int) -> List<Points> {
+  var out: List<Points> = []
+  for points in all {
+    if points.customer == customer {
+      out = push(out, points)
+    }
+  }
+  return out
+}
+
+fn balance(all: List<Points>, customer: Int) -> Int {
+  var sum = 0
+  for points in all {
+    sum = sum + (if points.customer == customer { points.count } else { 0 })
+  }
+  return sum
+}
+
+fn expire(all: List<Points>, customer: Int, today: Int) -> List<Points>
+  doc "Take away points older than two years that were not spent."
+{
+  var old = 0
+  var used = 0
+  for points in of_customer(all, customer) {
+    if points.count > 0 && today - points.day > VALID_DAYS {
+      old = old + points.count
+    }
+    if points.count < 0 {
+      used = used - points.count
+    }
+  }
+  return if old > used {
+    push(all, Points { customer: customer, count: used - old, reason: Reason.Expired, day: today })
+  } else {
+    all
+  }
+}
+
+fn rank(tier: customers.Tier) -> Int {
+  return match tier {
+    Basic => 0
+    Silver => 1
+    Gold => 2
+  }
+}
+
+fn affordable(all: List<Points>, customer: customers.Customer, rewards: List<Reward>) -> List<Reward> {
+  var out: List<Reward> = []
+  for reward in rewards {
+    if reward.price <= balance(all, customer.id) && rank(customer.tier) >= rank(reward.tier) {
+      out = push(out, reward)
+    }
+  }
+  return out
+}
+
+fn spend(all: List<Points>, customer: customers.Customer, reward: Reward, day: Int) -> Option<List<Points>> {
+  if !contains(affordable(all, customer, [reward]), reward) {
+    return None
+  }
+  return Some(
+    push(
+      all,
+      Points {
+        customer: customer.id,
+        count: -reward.price,
+        reason: Reason.Spent(reward.name),
+        day: day,
+      },
+    ),
+  )
+}
+
+fn letter(all: List<Points>, customer: customers.Customer, rewards: List<Reward>) -> Str {
+  var names: List<Str> = []
+  for reward in affordable(all, customer, rewards) {
+    names = push(names, reward.name)
+  }
+  return "Dear " + customer.name + ", you have " + fmt.plural(balance(all, customer.id), "point") + ". You can choose " + words.list_text(names) + "."
+}
+
+fn history(all: List<Points>, customer: Int) -> List<Str> {
+  var out: List<Str> = []
+  for points in of_customer(all, customer) {
+    out = push(
+      out,
+      dates.show(points.day) + fmt.pad_left(str(points.count), 6) + " " + reason_text(points.reason),
+    )
+  }
+  return out
+}
+
+fn sample_rewards() -> List<Reward> {
+  return [
+    Reward { name: "a mug", price: 50, tier: customers.Tier.Basic },
+    Reward { name: "a drill", price: 90, tier: customers.Tier.Gold },
+  ]
+}
+
+fn sample() -> List<Points> {
+  return [
+    Points { customer: 3, count: 70, reason: Reason.Gift, day: 8700 },
+    earn(samples.order(), samples.people()[2], samples.catalogue()),
+  ]
+}
+
+test "points" {
+  let cleo = samples.people()[2]
+  assert balance(sample(), 3) == 128
+  assert letter(sample(), cleo, sample_rewards()) == "Dear Cleo, you have 128 points. You can choose a mug and a drill."
+  match spend(sample(), cleo, sample_rewards()[0], 9502) {
+    None => {
+      assert false
+    }
+    Some(after) => {
+      assert balance(after, 3) == 78
+      assert balance(expire(after, 3, 9503), 3) == 58
+      assert history(after, 3)[2] == "2026-01-06   -50 a mug"
+    }
+  }
+  assert spend(sample(), samples.people()[0], sample_rewards()[0], 9502) == None
+}

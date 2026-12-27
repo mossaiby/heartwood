@@ -1,0 +1,203 @@
+// What people can do, and courses to learn it.
+enum Level {
+  Basic,
+  Good,
+  Expert,
+}
+
+record Skill {
+  employee: Int,
+  name: Str,
+  level: Level,
+  // the last day a certificate is valid
+  until: Option<Int>,
+}
+
+record Course {
+  name: Str,
+  teaches: Str,
+  level: Level,
+  days: Int,
+  price: Int,
+  seats: Int,
+}
+
+fn points(level: Level) -> Int {
+  return match level {
+    Basic => 1
+    Good => 2
+    Expert => 3
+  }
+}
+
+fn level_name(level: Level) -> Str {
+  return match level {
+    Basic => "basic"
+    Good => "good"
+    Expert => "expert"
+  }
+}
+
+fn is_valid(skill: Skill, day: Int) -> Bool {
+  return match skill.until {
+    Some(last) => day <= last
+    None => true
+  }
+}
+
+fn has(all: List<Skill>, employee: Int, name: Str, level: Level, day: Int) -> Bool {
+  for skill in all {
+    if skill.employee == employee && skill.name == name && is_valid(skill, day) && points(skill.level) >= points(level) {
+      return true
+    }
+  }
+  return false
+}
+
+fn of_employee(all: List<Skill>, employee: Int) -> List<Skill> {
+  var out: List<Skill> = []
+  for skill in all {
+    if skill.employee == employee {
+      out = push(out, skill)
+    }
+  }
+  return out
+}
+
+fn expiring(all: List<Skill>, day: Int, within: Int) -> List<Skill>
+  doc "Certificates that run out soon."
+{
+  var out: List<Skill> = []
+  for skill in all {
+    if is_valid(skill, day) && !is_valid(skill, day + within) {
+      out = push(out, skill)
+    }
+  }
+  return out
+}
+
+fn able(all: List<Skill>, people: List<staff.Employee>, name: Str, level: Level, day: Int) -> List<staff.Employee>
+  doc "Everyone who can do something and still works here."
+{
+  var out: List<staff.Employee> = []
+  for employee in staff.on_day(people, day) {
+    if has(all, employee.id, name, level, day) {
+      out = push(out, employee)
+    }
+  }
+  return out
+}
+
+fn best(all: List<Skill>, name: Str, day: Int) -> Option<Int>
+  doc "The employee with the highest level."
+{
+  var found: Option<Int> = None
+  var most = 0
+  for skill in all {
+    if skill.name == name && is_valid(skill, day) && points(skill.level) > most {
+      most = points(skill.level)
+      found = Some(skill.employee)
+    }
+  }
+  return found
+}
+
+fn course_for(courses: List<Course>, name: Str, level: Level) -> Option<Course>
+  doc "The cheapest course that is good enough."
+{
+  var found: Option<Course> = None
+  for course in courses {
+    if course.teaches == name && points(course.level) >= points(level) {
+      match found {
+        None => {
+          found = Some(course)
+        }
+        Some(old) => {
+          if course.price < old.price {
+            found = Some(course)
+          }
+        }
+      }
+    }
+  }
+  return found
+}
+
+fn attend(all: List<Skill>, employee: Int, course: Course, day: Int) -> List<Skill>
+  doc "Certificates from courses are valid for two years."
+{
+  var out: List<Skill> = []
+  for skill in all {
+    if skill.employee != employee || skill.name != course.teaches {
+      out = push(out, skill)
+    }
+  }
+  return push(
+    out,
+    Skill {
+      employee: employee,
+      name: course.teaches,
+      level: course.level,
+      until: Some(day + course.days + 730),
+    },
+  )
+}
+
+fn describe(skill: Skill, people: List<staff.Employee>) -> Str {
+  let limit = match skill.until {
+    Some(last) => " until " + dates.show(last)
+    None => ""
+  }
+  return staff.name_of(people, skill.employee) + ": " + skill.name + ", " + level_name(skill.level) + limit
+}
+
+fn sample() -> List<Skill> {
+  return [
+    Skill { employee: 2, name: "welding", level: Level.Good, until: Some(9600) },
+    Skill { employee: 1, name: "welding", level: Level.Expert, until: Some(9400) },
+    Skill { employee: 3, name: "forklift", level: Level.Basic, until: None },
+  ]
+}
+
+fn sample_courses() -> List<Course> {
+  return [
+    Course {
+      name: "Welding 2",
+      teaches: "welding",
+      level: Level.Good,
+      days: 3,
+      price: 60000,
+      seats: 8,
+    },
+    Course {
+      name: "Master class",
+      teaches: "welding",
+      level: Level.Expert,
+      days: 10,
+      price: 250000,
+      seats: 4,
+    },
+  ]
+}
+
+test "skills" {
+  assert has(sample(), 2, "welding", Level.Basic, 9500)
+  assert !has(sample(), 1, "welding", Level.Basic, 9500)
+  assert best(sample(), "welding", 9500) == Some(2)
+  assert best(sample(), "welding", 9400) == Some(1)
+  assert len(expiring(sample(), 9590, 30)) == 1
+  assert describe(sample()[0], staff.sample()) == "Tom Reed: welding, good until 2026-04-14"
+}
+
+test "courses" {
+  match course_for(sample_courses(), "welding", Level.Expert) {
+    None => {
+      assert false
+    }
+    Some(course) => {
+      let after = attend(sample(), 1, course, 9500)
+      assert len(after) == 3
+      assert len(able(after, staff.sample(), "welding", Level.Expert, 9600)) == 1
+    }
+  }
+}

@@ -1,0 +1,152 @@
+// The plan for next year, month by month.
+enum Growth {
+  Flat,
+  Percent(Int),
+  Seasonal(List<Int>),
+}
+
+record Line {
+  account: Int,
+  yearly: Int,
+  growth: Growth,
+}
+
+record Budget {
+  year: Int,
+  lines: List<Line>,
+}
+
+fn growth_name(growth: Growth) -> Str {
+  return match growth {
+    Flat => "the same every month"
+    Percent(n) => str(n) + "% more every month"
+    Seasonal(_) => "by season"
+  }
+}
+
+fn weights(growth: Growth) -> List<Int>
+  doc "Twelve weights, one for each month."
+{
+  var out: List<Int> = []
+  for i in range(0, 12) {
+    let w = match growth {
+      Flat => 100
+      Percent(n) => 100 + n * i
+      Seasonal(all) => if i < len(all) { all[i] } else { 100 }
+    }
+    out = push(out, w)
+  }
+  return out
+}
+
+fn monthly(line: Line) -> List<Int>
+  doc "The yearly amount split by weight. The last month gets what is left from rounding."
+{
+  let all = weights(line.growth)
+  let sum = maths.total(all)
+  var out: List<Int> = []
+  var left = line.yearly
+  for i in range(0, 11) {
+    let part = maths.round_div(line.yearly * all[i], sum)
+    out = push(out, part)
+    left = left - part
+  }
+  return push(out, left)
+}
+
+fn planned(budget: Budget, account: Int, month: Int) -> Int
+  doc "Months count from 1."
+{
+  var sum = 0
+  for line in budget.lines {
+    if line.account == account {
+      sum = sum + monthly(line)[month - 1]
+    }
+  }
+  return sum
+}
+
+fn planned_until(budget: Budget, account: Int, month: Int) -> Int {
+  var sum = 0
+  for i in range(1, month + 1) {
+    sum = sum + planned(budget, account, i)
+  }
+  return sum
+}
+
+fn actual_until(all: List<ledger.Entry>, account: Int, year: Int, month: Int) -> Int {
+  let last = periods.last_day(periods.Month { year: year, month: month })
+  let first = periods.first_day(periods.Month { year: year, month: 1 })
+  var chosen: List<ledger.Entry> = []
+  for entry in all {
+    if entry.day >= first && entry.day <= last {
+      chosen = push(chosen, entry)
+    }
+  }
+  return ledger.balance_of(chosen, account)
+}
+
+fn forecast(budget: Budget, all: List<ledger.Entry>, account: Int, month: Int) -> Int
+  doc "The amount at the end of the year, if the rest goes as planned."
+{
+  return actual_until(all, account, budget.year, month) + planned_until(budget, account, 12) - planned_until(budget, account, month)
+}
+
+fn from_last_year(all: List<ledger.Entry>, wanted: List<Int>, year: Int, more: Int) -> Budget
+  doc "Start from last year's amounts and add some percent."
+{
+  var out: List<Line> = []
+  for account in wanted {
+    out = push(
+      out,
+      Line {
+        account: account,
+        yearly: maths.share(actual_until(all, account, year - 1, 12), 100 + more),
+        growth: Growth.Flat,
+      },
+    )
+  }
+  return Budget { year: year, lines: out }
+}
+
+fn warnings(budget: Budget, all: List<ledger.Entry>, month: Int) -> List<Str> {
+  var out: List<Str> = []
+  for line in budget.lines {
+    let plan = planned_until(budget, line.account, month)
+    let real = actual_until(all, line.account, budget.year, month)
+    if real * 100 > plan * 110 {
+      out = push(out, str(line.account) + " is " + fmt.money(real - plan) + " above the plan")
+    }
+  }
+  return out
+}
+
+fn sample() -> Budget {
+  return Budget {
+    year: 2026,
+    lines: [
+      Line { account: accounts.WAGES, yearly: 1200000, growth: Growth.Flat },
+      Line { account: accounts.REPAIRS, yearly: 100000, growth: Growth.Seasonal([300]) },
+      Line { account: accounts.TRAVEL, yearly: 10000, growth: Growth.Percent(10) },
+    ],
+  }
+}
+
+test "budget by month" {
+  assert planned(sample(), accounts.WAGES, 5) == 100000
+  assert planned_until(sample(), accounts.WAGES, 12) == 1200000
+  assert planned(sample(), accounts.REPAIRS, 1) == 21429
+  assert planned_until(sample(), accounts.TRAVEL, 12) == 10000
+  assert planned(sample(), accounts.TRAVEL, 12) > planned(sample(), accounts.TRAVEL, 1)
+}
+
+test "budget and real numbers" {
+  let real = concat(
+    maintenance.bookings(maintenance.sample()),
+    expenses.bookings(expenses.sample(), staff.sample()),
+  )
+  assert actual_until(real, accounts.TRAVEL, 2026, 1) == 26900
+  assert len(warnings(sample(), real, 1)) == 2
+  assert forecast(sample(), [], accounts.WAGES, 6) == 600000
+  assert planned_until(from_last_year(real, [accounts.REPAIRS], 2026, 10), accounts.REPAIRS, 12) == 9350
+}

@@ -1,0 +1,215 @@
+// Tours of our own drivers.
+record Stop {
+  city: Str,
+  order: Int,
+  weight: Int,
+  from: Int,
+  to: Int,
+}
+
+record Road {
+  a: Str,
+  b: Str,
+  km: Int,
+}
+
+record Trip {
+  id: Int,
+  day: Int,
+  vehicle: Int,
+  driver: Int,
+  stops: List<Stop>,
+}
+
+const HOME: Str = "Kiel"
+
+const MINUTES_PER_STOP: Int = 15
+
+const SPEED: Int = 60
+
+fn distance(roads: List<Road>, a: Str, b: Str) -> Int
+  doc "0 within a city, 100 if the road is not known."
+{
+  if a == b {
+    return 0
+  }
+  for road in roads {
+    if road.a == a && road.b == b || road.a == b && road.b == a {
+      return road.km
+    }
+  }
+  return 100
+}
+
+fn length(trip: Trip, roads: List<Road>) -> Int
+  doc "Kilometres of the whole tour, with the way home."
+{
+  var sum = 0
+  var here = HOME
+  for stop in trip.stops {
+    sum = sum + distance(roads, here, stop.city)
+    here = stop.city
+  }
+  return sum + distance(roads, here, HOME)
+}
+
+fn nearest_first(stops: List<Stop>, roads: List<Road>) -> List<Stop>
+  doc "Always go to the nearest stop next."
+{
+  var left = stops
+  var out: List<Stop> = []
+  var here = HOME
+  while len(left) > 0 {
+    var best = 0
+    for i in range(0, len(left)) {
+      if distance(roads, here, left[i].city) < distance(roads, here, left[best].city) {
+        best = i
+      }
+    }
+    out = push(out, left[best])
+    here = left[best].city
+    left = concat(slice(left, 0, best), slice(left, best + 1, len(left)))
+  }
+  return out
+}
+
+fn arrivals(trip: Trip, roads: List<Road>, start: Int) -> List<Int>
+  doc "The time at each stop. The driver waits if it is too early."
+{
+  var out: List<Int> = []
+  var now_at = start
+  var here = HOME
+  for stop in trip.stops {
+    now_at = max(stop.from, now_at + distance(roads, here, stop.city) * 60 / SPEED)
+    out = push(out, now_at)
+    now_at = now_at + MINUTES_PER_STOP
+    here = stop.city
+  }
+  return out
+}
+
+fn too_late(trip: Trip, roads: List<Road>, start: Int) -> List<Int>
+  doc "Orders that would arrive after the agreed time."
+{
+  var out: List<Int> = []
+  let times = arrivals(trip, roads, start)
+  for i in range(0, len(times)) {
+    if times[i] > trip.stops[i].to {
+      out = push(out, trip.stops[i].order)
+    }
+  }
+  return out
+}
+
+fn weight(all: List<Stop>) -> Int {
+  var sum = 0
+  for stop in all {
+    sum = sum + stop.weight
+  }
+  return sum
+}
+
+fn cost(trip: Trip, roads: List<Road>, all: List<vehicles.Vehicle>, people: List<staff.Employee>) -> Int
+  doc "Vehicle and driver."
+{
+  let km = length(trip, roads)
+  let minutes = km * 60 / SPEED + len(trip.stops) * MINUTES_PER_STOP
+  let driving = match vehicles.by_id(all, trip.vehicle) {
+    Some(vehicle) => km * vehicles.cost_per_km(vehicle.fuel)
+    None => 0
+  }
+  let wage = match staff.by_id(people, trip.driver) {
+    Some(employee) => maths.round_div(minutes * staff.hourly_cost(employee), 60)
+    None => 0
+  }
+  return driving + wage
+}
+
+fn problems(trip: Trip, roads: List<Road>, all: List<vehicles.Vehicle>, people: List<staff.Employee>, away: List<leave.Request>) -> List<Str> {
+  var out: List<Str> = []
+  match vehicles.by_id(all, trip.vehicle) {
+    None => {
+      out = push(out, "unknown vehicle")
+    }
+    Some(vehicle) => {
+      if !vehicles.is_free(vehicle, trip.day) {
+        out = push(out, vehicle.plate + " is not free")
+      }
+      if weight(trip.stops) > vehicle.capacity {
+        out = push(out, vehicle.plate + " is too small")
+      }
+      if length(trip, roads) > vehicles.reach(vehicle.fuel) {
+        out = push(out, vehicle.plate + " cannot go that far")
+      }
+    }
+  }
+  match staff.by_id(people, trip.driver) {
+    None => {
+      out = push(out, "unknown driver")
+    }
+    Some(employee) => {
+      if !staff.may_drive(employee.role) {
+        out = push(out, employee.name + " may not drive")
+      }
+      if leave.is_absent(away, employee.id, trip.day) {
+        out = push(out, employee.name + " is away")
+      }
+    }
+  }
+  return out
+}
+
+fn sheet(trip: Trip, roads: List<Road>, start: Int) -> Str
+  doc "What the driver takes along."
+{
+  let times = arrivals(trip, roads, start)
+  var rows = [
+    "Trip " + str(trip.id) + " on " + dates.show(trip.day) + ", " + str(length(trip, roads)) + " km",
+  ]
+  for i in range(0, len(trip.stops)) {
+    rows = push(
+      rows,
+      clocks.show(times[i]) + " " + trip.stops[i].city + ", order " + str(trip.stops[i].order),
+    )
+  }
+  return join(rows, "\n")
+}
+
+fn sample_roads() -> List<Road> {
+  return [
+    Road { a: "Kiel", b: "Hamburg", km: 96 },
+    Road { a: "Hamburg", b: "Bonn", km: 450 },
+    Road { a: "Kiel", b: "Eutin", km: 48 },
+    Road { a: "Eutin", b: "Hamburg", km: 90 },
+  ]
+}
+
+fn sample() -> Trip {
+  return Trip {
+    id: 1,
+    day: 9501,
+    vehicle: 2,
+    driver: 3,
+    stops: [
+      Stop { city: "Hamburg", order: 11, weight: 200000, from: 540, to: 660 },
+      Stop { city: "Eutin", order: 12, weight: 50000, from: 480, to: 600 },
+    ],
+  }
+}
+
+test "tours" {
+  assert length(sample(), sample_roads()) == 234
+  assert nearest_first(sample().stops, sample_roads())[0].city == "Eutin"
+  assert arrivals(sample(), sample_roads(), 420) == [540, 645]
+  assert too_late(sample(), sample_roads(), 420) == [12]
+  assert split(sheet(sample(), sample_roads(), 420), "\n")[1] == "09:00 Hamburg, order 11"
+}
+
+test "checking a trip" {
+  assert problems(sample(), sample_roads(), vehicles.sample(), staff.sample(), leave.sample()) == []
+  var trip = sample()
+  trip.driver = 2
+  trip.day = 9516
+  assert problems(trip, sample_roads(), vehicles.sample(), staff.sample(), leave.sample()) == ["KI-AB 2 is not free", "Tom Reed may not drive"]
+  assert cost(sample(), sample_roads(), vehicles.sample(), staff.sample()) == 15603
+}

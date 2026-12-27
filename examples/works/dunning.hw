@@ -1,0 +1,86 @@
+// Reminders for customers who do not pay.
+fn tone(count: Int) -> Str {
+  return if count <= 1 { "friendly" } else if count == 2 { "firm" } else { "final" }
+}
+
+fn sentence(invoice: invoices.Invoice) -> Str {
+  let amount = fmt.money(invoices.total(invoice))
+  return match invoice.state {
+    Unpaid => "Your invoice of " + amount + " is due on " + dates.show(invoices.due_day(invoice)) + "."
+    Overdue(count) => match tone(count) {
+      "friendly" => "Perhaps you missed our invoice of " + amount + "."
+      "firm" => "Please pay " + amount + " now, including fees of " + fmt.money(invoices.fees(invoice)) + "."
+      _ => "This is our last letter. We will hand over the open amount of " + amount + "."
+    }
+    Paid(day) => "Thank you for your payment on " + dates.show(day) + "."
+  }
+}
+
+fn letter(invoice: invoices.Invoice, customer: customers.Customer) -> Str {
+  let head = join(customers.address_lines(customer), "\n")
+  return head + "\n\nInvoice " + str(invoice.number) + "\n" + sentence(invoice)
+}
+
+fn late(all: List<invoices.Invoice>, today: Int) -> List<invoices.Invoice> {
+  var out: List<invoices.Invoice> = []
+  for invoice in all {
+    if invoices.is_open(invoice) && today > invoices.due_day(invoice) {
+      out = push(out, invoice)
+    }
+  }
+  return out
+}
+
+fn run(all: List<invoices.Invoice>, today: Int) -> List<invoices.Invoice>
+  doc "Send reminders for everything that is late."
+{
+  var out: List<invoices.Invoice> = []
+  for invoice in all {
+    out = push(out, invoices.remind(invoice, today))
+  }
+  return out
+}
+
+fn letters(all: List<invoices.Invoice>, people: List<customers.Customer>, today: Int) -> List<Str> {
+  var out: List<Str> = []
+  for invoice in late(all, today) {
+    match customers.by_id(people, invoice.customer) {
+      None => {
+      }
+      Some(customer) => {
+        out = push(out, letter(invoice, customer))
+      }
+    }
+  }
+  return out
+}
+
+fn is_risky(all: List<invoices.Invoice>, customer: Int) -> Bool
+  doc "Customers with a final reminder only get goods if they pay first."
+{
+  for invoice in all {
+    if invoice.customer == customer {
+      match invoice.state {
+        Overdue(count) => {
+          if tone(count) == "final" {
+            return true
+          }
+        }
+        _ => {
+        }
+      }
+    }
+  }
+  return false
+}
+
+test "letters" {
+  let once = run([samples.invoice()], 9516)
+  assert sentence(once[0]) == "Perhaps you missed our invoice of 58.41."
+  let twice = run(once, 9525)
+  assert sentence(twice[0]) == "Please pay 63.41 now, including fees of 5.00."
+  assert !is_risky(twice, 3)
+  assert is_risky(run(twice, 9535), 3)
+  assert len(letters(twice, samples.people(), 9540)) == 1
+  assert letters([samples.invoice()], samples.people(), 9510) == []
+}

@@ -1,0 +1,48 @@
+{
+  "type": 2,
+  "size": "large",
+  "program": "examples/works",
+  "checks": [
+    {
+      "exists": "payroll.LOYAL_YEARS"
+    },
+    {
+      "exists": "payroll.LOYAL_PERCENT"
+    },
+    {
+      "exists": "payroll.Slip.loyalty"
+    }
+  ],
+  "solution": [
+    {
+      "file": "payroll.hw",
+      "old": "  allowance: Int,\n  tax: Int,",
+      "new": "  allowance: Int,\n  loyalty: Int,\n  tax: Int,"
+    },
+    {
+      "file": "payroll.hw",
+      "old": "const INSURANCE_PERCENT: Int = 20\n",
+      "new": "const INSURANCE_PERCENT: Int = 20\n\nconst LOYAL_YEARS: Int = 10\n\nconst LOYAL_PERCENT: Int = 2\n"
+    },
+    {
+      "file": "payroll.hw",
+      "old": "  let gross_pay = base + nights + overtime + bonus\n",
+      "new": "  let loyal = if staff.years(employee, periods.last_day(month)) >= LOYAL_YEARS { maths.share(base, LOYAL_PERCENT) } else { 0 }\n  let gross_pay = base + nights + overtime + bonus + loyal\n"
+    },
+    {
+      "file": "payroll.hw",
+      "old": "    allowance: bonus,\n",
+      "new": "    allowance: bonus,\n    loyalty: loyal,\n"
+    },
+    {
+      "file": "payroll.hw",
+      "old": "slip.overtime + slip.allowance\n",
+      "new": "slip.overtime + slip.allowance + slip.loyalty\n"
+    },
+    {
+      "file": "payroll.hw",
+      "old": "  return periods.name(slip.month) + \"\\n\" + tables.draw(\n    columns,\n    [\n      [\"base\", fmt.money(slip.base)],\n      [\"night work\", fmt.money(slip.night)],\n      [\"overtime\", fmt.money(slip.overtime)],\n      [\"allowance\", fmt.money(slip.allowance)],\n      [\"tax\", fmt.money(-slip.tax)],\n      [\"insurance\", fmt.money(-slip.insurance)],\n      [\"you get\", fmt.money(payout(slip))],\n    ],\n  )\n",
+      "new": "  var rows = [\n    [\"base\", fmt.money(slip.base)],\n    [\"night work\", fmt.money(slip.night)],\n    [\"overtime\", fmt.money(slip.overtime)],\n    [\"allowance\", fmt.money(slip.allowance)],\n  ]\n  if slip.loyalty != 0 {\n    rows = push(rows, [\"long service\", fmt.money(slip.loyalty)])\n  }\n  rows = push(rows, [\"tax\", fmt.money(-slip.tax)])\n  rows = push(rows, [\"insurance\", fmt.money(-slip.insurance)])\n  rows = push(rows, [\"you get\", fmt.money(payout(slip))])\n  return periods.name(slip.month) + \"\\n\" + tables.draw(columns, rows)\n"
+    }
+  ]
+}

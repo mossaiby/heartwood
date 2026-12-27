@@ -1,0 +1,190 @@
+// Bank statements, and matching them with invoices.
+record Transfer {
+  id: Int,
+  day: Int,
+  // positive for money we receive
+  amount: Int,
+  from: Str,
+  note: Str,
+}
+
+enum Match {
+  Full(Int),
+  // the invoice, and what is missing
+  Partial(Int, Int),
+  Unknown,
+}
+
+fn number_in(note: Str) -> Option<Int>
+  doc "The invoice number in the note of a transfer."
+{
+  for word in split(note, " ") {
+    match parse_int(word) {
+      Some(n) => {
+        if n > 0 {
+          return Some(n)
+        }
+      }
+      None => {
+      }
+    }
+  }
+  return None
+}
+
+fn invoice_by_number(all: List<invoices.Invoice>, number: Int) -> Option<invoices.Invoice> {
+  for invoice in all {
+    if invoice.number == number {
+      return Some(invoice)
+    }
+  }
+  return None
+}
+
+fn match_transfer(transfer: Transfer, all: List<invoices.Invoice>) -> Match {
+  match number_in(transfer.note) {
+    None => {
+      return Match.Unknown
+    }
+    Some(number) => {
+      match invoice_by_number(all, number) {
+        None => {
+          return Match.Unknown
+        }
+        Some(invoice) => {
+          let missing = invoices.total(invoice) - transfer.amount
+          return if missing <= 0 { Match.Full(number) } else { Match.Partial(number, missing) }
+        }
+      }
+    }
+  }
+}
+
+fn settle(all: List<invoices.Invoice>, transfers: List<Transfer>) -> List<invoices.Invoice>
+  doc "Mark every invoice as paid that was paid in full."
+{
+  var out = all
+  for transfer in transfers {
+    match match_transfer(transfer, out) {
+      Full(number) => {
+        for i in range(0, len(out)) {
+          if out[i].number == number {
+            out[i] = invoices.pay(out[i], transfer.day)
+          }
+        }
+      }
+      Partial(_, _) => {
+      }
+      Unknown => {
+      }
+    }
+  }
+  return out
+}
+
+fn result_text(found: Match) -> Str {
+  return match found {
+    Full(number) => "pays invoice " + str(number)
+    Partial(number, missing) => "invoice " + str(number) + " still lacks " + fmt.money(missing)
+    Unknown => "cannot be matched"
+  }
+}
+
+fn received(all: List<Transfer>) -> Int {
+  var sum = 0
+  for transfer in all {
+    sum = sum + max(0, transfer.amount)
+  }
+  return sum
+}
+
+fn sent(all: List<Transfer>) -> Int {
+  var sum = 0
+  for transfer in all {
+    sum = sum + max(0, -transfer.amount)
+  }
+  return sum
+}
+
+fn unmatched(all: List<Transfer>, bills: List<invoices.Invoice>) -> List<Transfer> {
+  var out: List<Transfer> = []
+  for transfer in all {
+    if match_transfer(transfer, bills) == Match.Unknown {
+      out = push(out, transfer)
+    }
+  }
+  return out
+}
+
+fn read_line(s: Str) -> Option<Transfer>
+  doc "One line of a bank file: id;date;cents;sender;note."
+{
+  let cells = split(s, ";")
+  if len(cells) != 5 {
+    return None
+  }
+  match dates.parse(cells[1]) {
+    None => {
+      return None
+    }
+    Some(day) => {
+      return match parse_int(cells[2]) {
+        None => None
+        Some(cents) => Some(
+          Transfer {
+            id: dates.number(cells[0]),
+            day: day,
+            amount: cents,
+            from: cells[3],
+            note: cells[4],
+          },
+        )
+      }
+    }
+  }
+}
+
+fn load(path: Str) -> List<Transfer> uses { Fs } {
+  var out: List<Transfer> = []
+  match read_file(path) {
+    None => {
+    }
+    Some(body) => {
+      for s in split(body, "\n") {
+        match read_line(s) {
+          None => {
+          }
+          Some(transfer) => {
+            out = push(out, transfer)
+          }
+        }
+      }
+    }
+  }
+  return out
+}
+
+fn sample() -> List<Transfer> {
+  return [
+    Transfer { id: 1, day: 9508, amount: 5841, from: "Cleo", note: "invoice 501 thanks" },
+    Transfer { id: 2, day: 9509, amount: -9900, from: "Steel", note: "rent" },
+  ]
+}
+
+test "matching" {
+  let bills = [samples.invoice()]
+  assert match_transfer(sample()[0], bills) == Match.Full(501)
+  assert settle(bills, sample())[0].state == invoices.State.Paid(9508)
+  var less = sample()[0]
+  less.amount = 5000
+  assert result_text(match_transfer(less, bills)) == "invoice 501 still lacks 8.41"
+  assert settle(bills, [less]) == bills
+  assert unmatched(sample(), bills) == [sample()[1]]
+}
+
+test "bank files" {
+  write_file("bank", "1;2026-01-12;5841;Cleo;invoice 501 thanks\nbroken\n2;2026-01-13;-9900;Steel;rent")
+  assert load("bank") == sample()
+  assert received(sample()) == 5841
+  assert sent(sample()) == 9900
+}

@@ -1,0 +1,150 @@
+// Key figures for the management.
+enum Rating {
+  Good,
+  Fair,
+  Poor,
+}
+
+record Figure {
+  name: Str,
+  value: Int,
+  goal: Int,
+  more_is_better: Bool,
+}
+
+fn rating(figure: Figure) -> Rating
+  doc "Good if the goal is reached, fair if it is missed by up to 10 percent."
+{
+  let missed = if figure.more_is_better { figure.goal - figure.value } else { figure.value - figure.goal }
+  if missed <= 0 {
+    return Rating.Good
+  }
+  return if missed * 10 <= abs(figure.goal) { Rating.Fair } else { Rating.Poor }
+}
+
+fn mark(r: Rating) -> Str {
+  return match r {
+    Good => "+"
+    Fair => "o"
+    Poor => "-"
+  }
+}
+
+fn order_value(all: List<orders.Order>, people: List<customers.Customer>, catalogue: List<items.Item>) -> Figure {
+  let sums = reports.figures(all, people, catalogue)
+  return Figure {
+    name: "average order",
+    value: maths.round_div(sums.net, sums.orders),
+    goal: 8000,
+    more_is_better: true,
+  }
+}
+
+fn open_debts(bills: List<invoices.Invoice>) -> Figure {
+  var sum = 0
+  for invoice in bills {
+    if invoices.is_open(invoice) {
+      sum = sum + invoices.total(invoice)
+    }
+  }
+  return Figure { name: "open invoices", value: sum, goal: 5500, more_is_better: false }
+}
+
+fn stock_days(levels: List<stock.Level>, sales: List<demand.Sale>, month: periods.Month, catalogue: List<items.Item>) -> Figure
+  doc "How many days the stock lasts, if sales go on as in the given month."
+{
+  var sold = 0
+  for level in levels {
+    sold = sold + demand.sold(sales, level.code, month) * items.price_of(catalogue, level.code)
+  }
+  return Figure {
+    name: "days of stock",
+    value: maths.round_div(stock.value(levels, catalogue) * 30, sold),
+    goal: 60,
+    more_is_better: false,
+  }
+}
+
+fn late_orders(all: List<orders.Order>, today: Int) -> Figure {
+  var count = 0
+  for order in all {
+    if orders.is_late(order, today) {
+      count = count + 1
+    }
+  }
+  return Figure { name: "late orders", value: count, goal: 0, more_is_better: false }
+}
+
+fn machine_use(all: List<capacity.Load>, tools: List<machines.Machine>, day: Int) -> Figure {
+  var used = 0
+  for load in all {
+    if load.day == day {
+      used = used + load.minutes
+    }
+  }
+  return Figure {
+    name: "machine use",
+    value: maths.round_div(used * 100, machines.capacity_on(tools, day)),
+    goal: 70,
+    more_is_better: true,
+  }
+}
+
+fn quality_rate(all: List<quality.Check>) -> Figure {
+  return Figure { name: "defects", value: quality.defect_rate(all), goal: 20, more_is_better: false }
+}
+
+fn poor(all: List<Figure>) -> List<Figure> {
+  var out: List<Figure> = []
+  for figure in all {
+    if rating(figure) == Rating.Poor {
+      out = push(out, figure)
+    }
+  }
+  return out
+}
+
+fn board(all: List<Figure>) -> Str {
+  let columns = [
+    tables.text_column("", 1),
+    tables.text_column("Figure", 16),
+    tables.number_column("Value", 8),
+    tables.number_column("Goal", 8),
+  ]
+  var rows: List<List<Str>> = []
+  for figure in all {
+    rows = push(rows, [mark(rating(figure)), figure.name, str(figure.value), str(figure.goal)])
+  }
+  return tables.draw(columns, rows)
+}
+
+fn sample() -> List<Figure> {
+  return [
+    order_value(samples.all_orders(), samples.people(), samples.catalogue()),
+    open_debts([samples.invoice()]),
+    stock_days(
+      samples.levels(),
+      demand.of_orders(samples.all_orders()),
+      periods.of_day(9501),
+      samples.catalogue(),
+    ),
+    late_orders(samples.all_orders(), 9503),
+    machine_use(
+      capacity.all_loads(workorders.sample(), recipes.sample(), machines.sample()),
+      machines.sample(),
+      9501,
+    ),
+    quality_rate(quality.sample()),
+  ]
+}
+
+test "key figures" {
+  let all = sample()
+  assert all[0].value == 7739 && rating(all[0]) == Rating.Fair
+  assert all[1].value == 5841 && rating(all[1]) == Rating.Fair
+  assert all[2].value == 64
+  assert rating(all[3]) == Rating.Good
+  assert all[4].value == 42
+  assert len(poor(all)) == 2
+  assert split(board(all), "\n")[2] == "o average order        7739     8000"
+}

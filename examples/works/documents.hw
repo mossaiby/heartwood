@@ -1,0 +1,199 @@
+// Papers that must be kept for some years.
+enum Kind {
+  Contract,
+  Bill,
+  Letter,
+  Certificate(Str),
+}
+
+enum Access {
+  Everybody,
+  Office,
+  Managers,
+}
+
+record Version {
+  number: Int,
+  day: Int,
+  by: Int,
+  body: Str,
+}
+
+record Document {
+  id: Int,
+  title: Str,
+  kind: Kind,
+  access: Access,
+  versions: List<Version>,
+  tags: List<Str>,
+}
+
+fn kind_name(kind: Kind) -> Str {
+  return match kind {
+    Contract => "contract"
+    Bill => "bill"
+    Letter => "letter"
+    Certificate(what) => "certificate for " + what
+  }
+}
+
+fn years_to_keep(kind: Kind) -> Int {
+  return match kind {
+    Contract => 10
+    Bill => 10
+    Letter => 6
+    Certificate(_) => 3
+  }
+}
+
+fn may_open(document: Document, user: users.User) -> Bool {
+  return match document.access {
+    Everybody => users.may(user, users.Right.Read)
+    Office => users.may(user, users.Right.Sell) || users.may(user, users.Right.Buy)
+    Managers => users.may(user, users.Right.Manage)
+  }
+}
+
+fn by_id(all: List<Document>, id: Int) -> Option<Document> {
+  for document in all {
+    if document.id == id {
+      return Some(document)
+    }
+  }
+  return None
+}
+
+fn with_tag(all: List<Document>, tag: Str) -> List<Document> {
+  var out: List<Document> = []
+  for document in all {
+    if contains(document.tags, tag) {
+      out = push(out, document)
+    }
+  }
+  return out
+}
+
+fn visible(all: List<Document>, user: users.User) -> List<Document> {
+  var out: List<Document> = []
+  for document in all {
+    if may_open(document, user) {
+      out = push(out, document)
+    }
+  }
+  return out
+}
+
+fn latest(document: Document) -> Option<Version> {
+  return if len(document.versions) == 0 {
+    None
+  } else {
+    Some(document.versions[len(document.versions) - 1])
+  }
+}
+
+fn revise(document: Document, by: Int, day: Int, body: Str) -> Document
+  doc "Add a version. Saving the same text again changes nothing."
+{
+  var out = document
+  let next = Version { number: len(document.versions) + 1, day: day, by: by, body: body }
+  match latest(document) {
+    None => {
+      out.versions = [next]
+    }
+    Some(old) => {
+      if old.body != body {
+        out.versions = push(document.versions, next)
+      }
+    }
+  }
+  return out
+}
+
+fn may_destroy(document: Document, today: Int) -> Bool
+  doc "The years count from the last change."
+{
+  return match latest(document) {
+    Some(version) => today > version.day + years_to_keep(document.kind) * 365
+    None => true
+  }
+}
+
+fn search(all: List<Document>, user: users.User, word: Str) -> List<Document>
+  doc "Look for a word in titles, tags and the latest text, but only in documents the user may open."
+{
+  let wanted = lower(word)
+  var out: List<Document> = []
+  for document in visible(all, user) {
+    let body = match latest(document) {
+      Some(version) => version.body
+      None => ""
+    }
+    if contains(lower(document.title), wanted) || contains(document.tags, wanted) || contains(lower(body), wanted) {
+      out = push(out, document)
+    }
+  }
+  return out
+}
+
+fn changes(document: Document, people: List<staff.Employee>) -> List<Str> {
+  var out: List<Str> = []
+  for version in document.versions {
+    out = push(
+      out,
+      "version " + str(version.number) + " on " + dates.show(version.day) + " by " + staff.name_of(people, version.by),
+    )
+  }
+  return out
+}
+
+fn from_invoice(id: Int, invoice: invoices.Invoice, customer: customers.Customer, by: Int) -> Document {
+  let empty = Document {
+    id: id,
+    title: "Invoice " + str(invoice.number),
+    kind: Kind.Bill,
+    access: Access.Office,
+    versions: [],
+    tags: ["invoice", words.slug(customer.name)],
+  }
+  return revise(empty, by, invoice.day, invoices.text(invoice, customer))
+}
+
+fn sample() -> List<Document> {
+  let rent = Document {
+    id: 1,
+    title: "Rent of the hall",
+    kind: Kind.Contract,
+    access: Access.Managers,
+    versions: [],
+    tags: ["building"],
+  }
+  let rules = Document {
+    id: 2,
+    title: "Safety rules",
+    kind: Kind.Letter,
+    access: Access.Everybody,
+    versions: [],
+    tags: ["safety"],
+  }
+  return [
+    revise(rent, 1, 5000, "2000.00 a month"),
+    revise(revise(rules, 1, 9000, "Wear shoes."), 2, 9100, "Wear safety shoes."),
+  ]
+}
+
+test "documents" {
+  let team = users.sample()
+  assert len(visible(sample(), team[0])) == 2
+  assert search(sample(), team[1], "month") == []
+  assert len(search(sample(), team[0], "MONTH")) == 1
+  assert changes(sample()[1], staff.sample())[1] == "version 2 on 2024-11-30 by Tom Reed"
+  assert revise(sample()[1], 2, 9200, "Wear safety shoes.") == sample()[1]
+}
+
+test "keeping documents" {
+  assert may_destroy(sample()[0], 8651) && !may_destroy(sample()[0], 8650)
+  let bill = from_invoice(3, samples.invoice(), samples.people()[2], 1)
+  assert bill.tags == ["invoice", "cleo"]
+  assert !may_open(bill, users.sample()[2])
+  assert with_tag([bill], "invoice") == [bill]
+}

@@ -1,0 +1,171 @@
+// Collecting goods for orders.
+record Pick {
+  bin: Str,
+  code: Str,
+  qty: Int,
+  order: Int,
+}
+
+fn for_line(line: orders.Line, order: Int, all: List<bins.Bin>) -> Option<List<Pick>>
+  doc "Where to take the goods of one line. Small rests first, to empty bins. None if there is not enough."
+{
+  var out: List<Pick> = []
+  var left = line.qty
+  for bin in smallest_first(bins.holding(all, line.code)) {
+    let part = min(left, bin.qty)
+    if part > 0 {
+      out = push(out, Pick { bin: bins.name(bin), code: line.code, qty: part, order: order })
+    }
+    left = left - part
+  }
+  return if left == 0 { Some(out) } else { None }
+}
+
+fn smallest_first(all: List<bins.Bin>) -> List<bins.Bin> {
+  var out: List<bins.Bin> = []
+  for bin in all {
+    var i = 0
+    while i < len(out) && out[i].qty <= bin.qty {
+      i = i + 1
+    }
+    out = concat(push(slice(out, 0, i), bin), slice(out, i, len(out)))
+  }
+  return out
+}
+
+fn take(all: List<bins.Bin>, picks: List<Pick>) -> List<bins.Bin> {
+  var out = all
+  for pick in picks {
+    for i in range(0, len(out)) {
+      if bins.name(out[i]) == pick.bin {
+        out[i].qty = out[i].qty - pick.qty
+      }
+    }
+  }
+  return out
+}
+
+fn for_order(order: orders.Order, all: List<bins.Bin>) -> Option<List<Pick>> {
+  var out: List<Pick> = []
+  var left = all
+  for line in order.lines {
+    match for_line(line, order.id, left) {
+      None => {
+        return None
+      }
+      Some(picks) => {
+        left = take(left, picks)
+        out = concat(out, picks)
+      }
+    }
+  }
+  return Some(out)
+}
+
+fn walk(all: List<Pick>) -> List<Pick>
+  doc "Sort by bin, so that nobody walks back."
+{
+  var names: List<Str> = []
+  for pick in all {
+    if !contains(names, pick.bin) {
+      names = push(names, pick.bin)
+    }
+  }
+  var out: List<Pick> = []
+  for name in sort(names) {
+    for pick in all {
+      if pick.bin == name {
+        out = push(out, pick)
+      }
+    }
+  }
+  return out
+}
+
+fn minutes(all: List<Pick>) -> Int
+  doc "Two minutes for each stop, and ten seconds for each unit."
+{
+  var stops: List<Str> = []
+  var units = 0
+  for pick in all {
+    if !contains(stops, pick.bin) {
+      stops = push(stops, pick.bin)
+    }
+    units = units + pick.qty
+  }
+  return len(stops) * 2 + maths.ceil_div(units, 6)
+}
+
+fn moves(all: List<Pick>, day: Int) -> List<stock.Move> {
+  var out: List<stock.Move> = []
+  for pick in all {
+    out = push(out, stock.Move { code: pick.code, qty: pick.qty, cause: stock.Cause.Picked, day: day })
+  }
+  return out
+}
+
+fn wave(all: List<orders.Order>, shelves: List<bins.Bin>, limit: Int) -> List<Pick>
+  doc "Picks for ready orders that fit into a number of minutes. Orders that cannot be filled are left out."
+{
+  var out: List<Pick> = []
+  var left = shelves
+  for order in all {
+    if order.status == orders.Status.Ready {
+      match for_order(order, left) {
+        None => {
+        }
+        Some(picks) => {
+          if minutes(concat(out, picks)) <= limit {
+            out = concat(out, picks)
+            left = take(left, picks)
+          }
+        }
+      }
+    }
+  }
+  return walk(out)
+}
+
+fn list(all: List<Pick>, catalogue: List<items.Item>) -> Str {
+  var rows: List<Str> = []
+  for pick in walk(all) {
+    rows = push(
+      rows,
+      pick.bin + ": " + str(pick.qty) + " x " + items.name_of(catalogue, pick.code) + " for order " + str(pick.order),
+    )
+  }
+  return join(rows, "\n")
+}
+
+test "picking an order" {
+  match for_order(samples.order(), bins.sample()) {
+    None => {
+      assert false
+    }
+    Some(picks) => {
+      assert list(picks, samples.catalogue()) == "A-01: 60 x screw for order 1\nB-01: 2 x hammer for order 1"
+      assert minutes(picks) == 15
+      assert take(bins.sample(), picks)[0].qty == 30
+      assert stock.on_hand(moves(picks, 9502), "P-200") == -60
+    }
+  }
+}
+
+test "small rests first" {
+  let picks = for_line(orders.Line { code: "C-300", qty: 5 }, 1, bins.sample())
+  assert picks == Some(
+    [
+      Pick { bin: "B-02", code: "C-300", qty: 2, order: 1 },
+      Pick { bin: "Z-01", code: "C-300", qty: 3, order: 1 },
+    ],
+  )
+  assert for_line(orders.Line { code: "C-300", qty: 13 }, 1, bins.sample()) == None
+}
+
+test "waves" {
+  var order = samples.order()
+  order.status = orders.Status.Ready
+  assert len(wave([order, order], bins.sample(), 60)) == 2
+  assert wave([order], bins.sample(), 10) == []
+  assert wave([samples.order()], bins.sample(), 60) == []
+}

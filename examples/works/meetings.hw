@@ -1,0 +1,178 @@
+// Rooms and meetings.
+record Room {
+  name: Str,
+  seats: Int,
+  screen: Bool,
+}
+
+record Meeting {
+  title: Str,
+  room: Str,
+  day: Int,
+  span: clocks.Span,
+  people: List<Int>,
+}
+
+fn room_by_name(all: List<Room>, name: Str) -> Option<Room> {
+  for room in all {
+    if room.name == name {
+      return Some(room)
+    }
+  }
+  return None
+}
+
+fn on_day(all: List<Meeting>, day: Int) -> List<Meeting> {
+  var out: List<Meeting> = []
+  for meeting in all {
+    if meeting.day == day {
+      out = push(out, meeting)
+    }
+  }
+  return out
+}
+
+fn of_person(all: List<Meeting>, who: Int) -> List<Meeting> {
+  var out: List<Meeting> = []
+  for meeting in all {
+    if contains(meeting.people, who) {
+      out = push(out, meeting)
+    }
+  }
+  return out
+}
+
+fn clash(a: Meeting, b: Meeting) -> Bool {
+  return a.day == b.day && clocks.overlap(a.span, b.span) > 0
+}
+
+fn is_room_free(all: List<Meeting>, room: Str, day: Int, span: clocks.Span) -> Bool {
+  for meeting in on_day(all, day) {
+    if meeting.room == room && clocks.overlap(meeting.span, span) > 0 {
+      return false
+    }
+  }
+  return true
+}
+
+fn find_room(rooms: List<Room>, all: List<Meeting>, seats: Int, screen: Bool, day: Int, span: clocks.Span) -> Option<Room>
+  doc "The smallest free room that is large enough."
+{
+  var found: Option<Room> = None
+  for room in rooms {
+    if room.seats >= seats && (room.screen || !screen) && is_room_free(all, room.name, day, span) {
+      match found {
+        None => {
+          found = Some(room)
+        }
+        Some(old) => {
+          if room.seats < old.seats {
+            found = Some(room)
+          }
+        }
+      }
+    }
+  }
+  return found
+}
+
+fn busy(all: List<Meeting>, people: List<Int>, day: Int, span: clocks.Span) -> List<Int> {
+  var out: List<Int> = []
+  for who in people {
+    var hit = false
+    for meeting in of_person(on_day(all, day), who) {
+      if clocks.overlap(meeting.span, span) > 0 {
+        hit = true
+      }
+    }
+    if hit {
+      out = push(out, who)
+    }
+  }
+  return out
+}
+
+fn common_time(all: List<Meeting>, people: List<Int>, day: Int, minutes: Int) -> Option<clocks.Span>
+  doc "The first time between 9 and 17 when everybody is free, in steps of half an hour."
+{
+  var from = clocks.at(9, 0)
+  while from + minutes <= clocks.at(17, 0) {
+    let span = clocks.Span { from: from, to: from + minutes }
+    if len(busy(all, people, day, span)) == 0 {
+      return Some(span)
+    }
+    from = from + 30
+  }
+  return None
+}
+
+fn cost(meeting: Meeting, people: List<staff.Employee>) -> Int {
+  var sum = 0
+  for who in meeting.people {
+    match staff.by_id(people, who) {
+      None => {
+      }
+      Some(employee) => {
+        sum = sum + maths.round_div(staff.hourly_cost(employee) * clocks.length(meeting.span), 60)
+      }
+    }
+  }
+  return sum
+}
+
+fn invitation(meeting: Meeting, people: List<staff.Employee>) -> Str {
+  var names: List<Str> = []
+  for who in meeting.people {
+    names = push(names, staff.name_of(people, who))
+  }
+  return meeting.title + " on " + dates.show(meeting.day) + ", " + clocks.span_text(meeting.span) + " in " + meeting.room + " with " + words.list_text(names)
+}
+
+fn sample_rooms() -> List<Room> {
+  return [
+    Room { name: "North", seats: 12, screen: true },
+    Room { name: "South", seats: 4, screen: false },
+  ]
+}
+
+fn sample() -> List<Meeting> {
+  return [
+    Meeting {
+      title: "week start",
+      room: "North",
+      day: 9501,
+      span: clocks.Span { from: 540, to: 600 },
+      people: [1, 2, 3],
+    },
+    Meeting {
+      title: "budget",
+      room: "South",
+      day: 9501,
+      span: clocks.Span { from: 600, to: 660 },
+      people: [1],
+    },
+  ]
+}
+
+test "meetings" {
+  match common_time(sample(), [1, 2], 9501, 60) {
+    None => {
+      assert false
+    }
+    Some(span) => {
+      assert span.from == 660
+    }
+  }
+  match find_room(sample_rooms(), sample(), 3, false, 9501, clocks.Span { from: 540, to: 570 }) {
+    None => {
+      assert false
+    }
+    Some(room) => {
+      assert room.name == "South"
+    }
+  }
+  assert find_room(sample_rooms(), sample(), 3, true, 9501, clocks.Span { from: 540, to: 570 }) == None
+  assert !clash(sample()[0], sample()[1])
+  assert cost(sample()[0], staff.sample()) == 7169
+  assert invitation(sample()[1], staff.sample()) == "budget on 2026-01-05, 10:00-11:00 in South with Mia Stone"
+}

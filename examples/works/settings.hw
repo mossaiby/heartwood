@@ -1,0 +1,128 @@
+// Settings from a file, with one `name = value` on each line.
+record Setting {
+  name: Str,
+  value: Str,
+}
+
+fn read_line(s: Str) -> Option<Setting>
+  doc "None for empty lines and comments, which start with #."
+{
+  let clean = trim(s)
+  if clean == "" || words.starts_with(clean, "#") {
+    return None
+  }
+  match find(clean, "=") {
+    None => {
+      return None
+    }
+    Some(i) => {
+      return Some(Setting { name: trim(slice(clean, 0, i)), value: trim(slice(clean, i + 1, len(clean))) })
+    }
+  }
+}
+
+fn parse(body: Str) -> List<Setting> {
+  var out: List<Setting> = []
+  for s in split(body, "\n") {
+    match read_line(s) {
+      None => {
+      }
+      Some(setting) => {
+        out = with(out, setting.name, setting.value)
+      }
+    }
+  }
+  return out
+}
+
+fn with(all: List<Setting>, name: Str, value: Str) -> List<Setting>
+  doc "Change a setting or add it."
+{
+  var out = all
+  for i in range(0, len(all)) {
+    if all[i].name == name {
+      out[i].value = value
+      return out
+    }
+  }
+  return push(all, Setting { name: name, value: value })
+}
+
+fn text(all: List<Setting>, name: Str, other: Str) -> Str {
+  for setting in all {
+    if setting.name == name {
+      return setting.value
+    }
+  }
+  return other
+}
+
+fn number(all: List<Setting>, name: Str, other: Int) -> Int {
+  return match parse_int(text(all, name, "")) {
+    Some(n) => n
+    None => other
+  }
+}
+
+fn flag(all: List<Setting>, name: Str) -> Bool {
+  return contains(["yes", "on", "true", "1"], lower(text(all, name, "no")))
+}
+
+fn defaults() -> List<Setting> {
+  return [
+    Setting { name: "company", value: "Heart & Wood" },
+    Setting { name: "reminder_days", value: "14" },
+    Setting { name: "mail", value: "no" },
+    Setting { name: "picking_minutes", value: "120" },
+  ]
+}
+
+fn problems(all: List<Setting>) -> List<Str> {
+  var known: List<Str> = []
+  for setting in defaults() {
+    known = push(known, setting.name)
+  }
+  var out: List<Str> = []
+  for setting in all {
+    if !contains(known, setting.name) {
+      out = push(out, "unknown setting " + setting.name)
+    }
+    if contains(setting.name, "days") && parse_int(setting.value) == None {
+      out = push(out, setting.name + " must be a number")
+    }
+  }
+  return out
+}
+
+fn show(all: List<Setting>) -> Str {
+  var rows: List<Str> = []
+  for setting in all {
+    rows = push(rows, setting.name + " = " + setting.value)
+  }
+  return join(rows, "\n")
+}
+
+fn load(path: Str) -> List<Setting> uses { Fs } {
+  var out = defaults()
+  match read_file(path) {
+    None => {
+    }
+    Some(body) => {
+      for setting in parse(body) {
+        out = with(out, setting.name, setting.value)
+      }
+    }
+  }
+  return out
+}
+
+test "settings" {
+  write_file("conf", "# office\nmail = Yes\nreminder_days=7\n\nnonsense")
+  let all = load("conf")
+  assert flag(all, "mail")
+  assert number(all, "reminder_days", 0) == 7
+  assert number(all, "company", 3) == 3
+  assert text(all, "company", "") == "Heart & Wood"
+  assert parse(show(all)) == all
+  assert problems(parse("x = 1\nreminder_days = soon")) == ["unknown setting x", "reminder_days must be a number"]
+}

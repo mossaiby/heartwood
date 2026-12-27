@@ -1,0 +1,197 @@
+// Goods made or bought together, so that they can be traced.
+enum Source {
+  // the work order
+  Made(Int),
+  // the supplier
+  Bought(Str),
+}
+
+record Batch {
+  number: Str,
+  code: Str,
+  qty: Int,
+  source: Source,
+  day: Int,
+  best_before: Option<Int>,
+  parts: List<Str>,
+}
+
+fn number_for(code: Str, day: Int, serial: Int) -> Str {
+  return code + "/" + str(day) + "/" + fmt.two_digits(serial)
+}
+
+fn source_name(source: Source) -> Str {
+  return match source {
+    Made(order) => "work order " + str(order)
+    Bought(name) => name
+  }
+}
+
+fn is_expired(batch: Batch, day: Int) -> Bool {
+  return match batch.best_before {
+    Some(last) => day > last
+    None => false
+  }
+}
+
+fn by_number(all: List<Batch>, number: Str) -> Option<Batch> {
+  for batch in all {
+    if batch.number == number {
+      return Some(batch)
+    }
+  }
+  return None
+}
+
+fn of_item(all: List<Batch>, code: Str) -> List<Batch> {
+  var out: List<Batch> = []
+  for batch in all {
+    if batch.code == code {
+      out = push(out, batch)
+    }
+  }
+  return out
+}
+
+fn usable(all: List<Batch>, day: Int) -> List<Batch> {
+  var out: List<Batch> = []
+  for batch in all {
+    if batch.qty > 0 && !is_expired(batch, day) {
+      out = push(out, batch)
+    }
+  }
+  return out
+}
+
+fn last_day(batch: Batch) -> Int
+  doc "Goods that keep forever come last."
+{
+  return match batch.best_before {
+    Some(last) => last
+    None => 1000000
+  }
+}
+
+fn next_to_use(all: List<Batch>, code: Str, day: Int) -> Option<Batch>
+  doc "The usable batch that expires first."
+{
+  var found: Option<Batch> = None
+  for batch in usable(of_item(all, code), day) {
+    match found {
+      None => {
+        found = Some(batch)
+      }
+      Some(old) => {
+        if last_day(batch) < last_day(old) {
+          found = Some(batch)
+        }
+      }
+    }
+  }
+  return found
+}
+
+fn take(all: List<Batch>, code: Str, qty: Int, day: Int) -> List<Batch>
+  doc "Take goods from the batches that expire first. Takes less if there is not enough."
+{
+  var out = all
+  var left = qty
+  while left > 0 {
+    match next_to_use(out, code, day) {
+      None => {
+        return out
+      }
+      Some(batch) => {
+        let part = min(left, batch.qty)
+        for i in range(0, len(out)) {
+          if out[i].number == batch.number {
+            out[i].qty = out[i].qty - part
+          }
+        }
+        left = left - part
+      }
+    }
+  }
+  return out
+}
+
+fn made_from(all: List<Batch>, number: Str) -> List<Str>
+  doc "All batches that contain a batch, directly or inside other parts."
+{
+  var out: List<Str> = []
+  for batch in all {
+    if contains(batch.parts, number) {
+      out = push(out, batch.number)
+      for more in made_from(all, batch.number) {
+        if !contains(out, more) {
+          out = push(out, more)
+        }
+      }
+    }
+  }
+  return out
+}
+
+fn label(batch: Batch) -> Str {
+  let limit = match batch.best_before {
+    Some(last) => ", best before " + dates.show(last)
+    None => ""
+  }
+  return batch.number + " from " + source_name(batch.source) + limit
+}
+
+fn sample() -> List<Batch> {
+  return [
+    Batch {
+      number: "C-300/9400/01",
+      code: "C-300",
+      qty: 5,
+      source: Source.Bought("Quick"),
+      day: 9400,
+      best_before: Some(9600),
+      parts: [],
+    },
+    Batch {
+      number: "C-300/9300/01",
+      code: "C-300",
+      qty: 4,
+      source: Source.Bought("Steel"),
+      day: 9300,
+      best_before: Some(9520),
+      parts: [],
+    },
+    Batch {
+      number: "F-800/9495/01",
+      code: "F-800",
+      qty: 5,
+      source: Source.Made(3),
+      day: 9495,
+      best_before: None,
+      parts: ["C-300/9300/01"],
+    },
+    Batch {
+      number: "S-900/9500/01",
+      code: "S-900",
+      qty: 1,
+      source: Source.Made(2),
+      day: 9500,
+      best_before: None,
+      parts: ["F-800/9495/01"],
+    },
+  ]
+}
+
+test "first expired, first out" {
+  let after = take(sample(), "C-300", 6, 9510)
+  assert after[1].qty == 0
+  assert after[0].qty == 3
+  assert take(sample(), "C-300", 6, 9550)[1].qty == 4
+  assert next_to_use(sample(), "C-300", 9601) == None
+}
+
+test "tracing" {
+  assert made_from(sample(), "C-300/9300/01") == ["F-800/9495/01", "S-900/9500/01"]
+  assert made_from(sample(), "S-900/9500/01") == []
+  assert label(sample()[1]) == "C-300/9300/01 from Steel, best before 2026-01-24"
+  assert number_for("F-800", 9495, 1) == sample()[2].number
+}

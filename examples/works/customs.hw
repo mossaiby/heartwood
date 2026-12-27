@@ -1,0 +1,146 @@
+// Papers for goods that leave the EU.
+record Paper {
+  order: Int,
+  country: Str,
+  lines: List<PaperLine>,
+  currency: currencies.Currency,
+}
+
+record PaperLine {
+  tariff: Str,
+  name: Str,
+  qty: Int,
+  weight: Int,
+  value: Int,
+}
+
+fn is_needed(customer: customers.Customer) -> Bool {
+  return !customers.is_in_eu(customer.address.country)
+}
+
+fn tariff(category: items.Category) -> Str {
+  return match category {
+    Tool => "8205"
+    Part => "7318"
+    Paint => "3208"
+    Book => "4901"
+  }
+}
+
+fn duty_percent(country: Str, category: items.Category) -> Int
+  doc "What the customer will pay at the border."
+{
+  if country == "CH" {
+    return 0
+  }
+  return match category {
+    Tool => 5
+    Part => 4
+    Paint => 6
+    Book => 0
+  }
+}
+
+fn make(order: orders.Order, customer: customers.Customer, catalogue: List<items.Item>) -> Paper {
+  var out: List<PaperLine> = []
+  for line in order.lines {
+    match items.by_code(catalogue, line.code) {
+      None => {
+      }
+      Some(item) => {
+        out = push(
+          out,
+          PaperLine {
+            tariff: tariff(item.category),
+            name: item.name,
+            qty: line.qty,
+            weight: line.qty * item.weight,
+            value: orders.line_total(line, catalogue),
+          },
+        )
+      }
+    }
+  }
+  return Paper {
+    order: order.id,
+    country: customer.address.country,
+    lines: out,
+    currency: currencies.of_country(customer.address.country),
+  }
+}
+
+fn total_value(all: List<PaperLine>) -> Int {
+  var sum = 0
+  for line in all {
+    sum = sum + line.value
+  }
+  return sum
+}
+
+fn total_weight(all: List<PaperLine>) -> Int {
+  var sum = 0
+  for line in all {
+    sum = sum + line.weight
+  }
+  return sum
+}
+
+fn duty(order: orders.Order, customer: customers.Customer, catalogue: List<items.Item>) -> Int {
+  var sum = 0
+  for line in order.lines {
+    match items.by_code(catalogue, line.code) {
+      None => {
+      }
+      Some(item) => {
+        sum = sum + maths.share(
+          orders.line_total(line, catalogue),
+          duty_percent(customer.address.country, item.category),
+        )
+      }
+    }
+  }
+  return sum
+}
+
+fn needs_licence(paper: Paper) -> Bool
+  doc "Goods worth more than 1000.00 need an export licence."
+{
+  return total_value(paper.lines) > 100000
+}
+
+fn text(paper: Paper, rates: List<currencies.Rate>, day: Int) -> Str {
+  var rows = ["Export to " + paper.country + ", order " + str(paper.order)]
+  for line in paper.lines {
+    rows = push(
+      rows,
+      line.tariff + " " + str(line.qty) + " x " + line.name + ", " + str(line.weight) + " g, " + fmt.money(line.value),
+    )
+  }
+  let sum = total_value(paper.lines)
+  let amount = match currencies.rate_on(rates, paper.currency, day) {
+    Some(rate) => currencies.both(sum, rate)
+    None => currencies.show(sum, currencies.Currency.Eur)
+  }
+  return join(push(rows, "total " + amount), "\n")
+}
+
+fn swiss() -> customers.Customer {
+  var out = samples.people()[1]
+  out.address.country = "CH"
+  return out
+}
+
+test "export papers" {
+  let paper = make(samples.order(), swiss(), samples.catalogue())
+  assert is_needed(swiss()) && !is_needed(samples.people()[1])
+  assert total_weight(paper.lines) == 1800
+  assert !needs_licence(paper)
+  assert text(paper, currencies.sample(), 9501) == "Export to CH, order 1\n8205 2 x hammer, 1200 g, 25.00\n7318 60 x screw, 600 g, 17.10\ntotal 42.10 EUR (40.00 CHF)"
+}
+
+test "duty" {
+  assert duty(samples.order(), swiss(), samples.catalogue()) == 0
+  var far = swiss()
+  far.address.country = "US"
+  assert duty(samples.order(), far, samples.catalogue()) == 193
+}

@@ -1,0 +1,102 @@
+// Months and quarters.
+record Month {
+  year: Int,
+  month: Int,
+}
+
+fn of_day(day: Int) -> Month {
+  let date = dates.from_days(day)
+  return Month { year: date.year, month: date.month }
+}
+
+fn first_day(month: Month) -> Int {
+  return dates.to_days(dates.Date { year: month.year, month: month.month, day: 1 })
+}
+
+fn last_day(month: Month) -> Int {
+  return first_day(next(month)) - 1
+}
+
+fn next(month: Month) -> Month {
+  return plus(month, 1)
+}
+
+fn previous(month: Month) -> Month {
+  return plus(month, -1)
+}
+
+fn plus(month: Month, count: Int) -> Month
+  doc "Go forward, or back with a negative count."
+{
+  let n = month.year * 12 + month.month - 1 + count
+  return Month { year: n / 12, month: n % 12 + 1 }
+}
+
+fn contains_day(month: Month, day: Int) -> Bool {
+  return of_day(day) == month
+}
+
+fn between(from: Month, to: Month) -> Int
+  doc "Months from one to the other."
+{
+  return (to.year - from.year) * 12 + to.month - from.month
+}
+
+fn quarter(month: Month) -> Int {
+  return (month.month - 1) / 3 + 1
+}
+
+fn workdays(month: Month) -> Int {
+  var count = 0
+  for day in range(first_day(month), last_day(month) + 1) {
+    if !dates.is_weekend(day) {
+      count = count + 1
+    }
+  }
+  return count
+}
+
+fn name(month: Month) -> Str {
+  let names = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+  ]
+  return names[month.month - 1] + " " + str(month.year)
+}
+
+fn key(month: Month) -> Str
+  doc "For file names and sorting, for example 2026-01."
+{
+  return str(month.year) + "-" + fmt.two_digits(month.month)
+}
+
+fn quarter_name(month: Month) -> Str {
+  return "Q" + str(quarter(month)) + " " + str(month.year)
+}
+
+test "months" {
+  let january = of_day(9501)
+  assert name(january) == "January 2026"
+  assert first_day(january) == 9497
+  assert last_day(january) == 9527
+  assert previous(january) == Month { year: 2025, month: 12 }
+  assert key(plus(january, 14)) == "2027-03"
+  assert between(previous(january), plus(january, 2)) == 3
+  assert workdays(january) == 22
+}
+
+test "quarters" {
+  assert quarter_name(Month { year: 2026, month: 6 }) == "Q2 2026"
+  assert contains_day(Month { year: 2026, month: 1 }, 9527)
+  assert !contains_day(Month { year: 2026, month: 1 }, 9528)
+}

@@ -1,0 +1,189 @@
+// Advertising and price promotions.
+enum Offer {
+  // percent off
+  Percent(Int),
+  // cents off an order above an amount
+  Voucher(Int, Int),
+  // buy some, get one free
+  Free(Int),
+}
+
+record Campaign {
+  code: Str,
+  name: Str,
+  offer: Offer,
+  category: Option<items.Category>,
+  from: Int,
+  to: Int,
+  cost: Int,
+}
+
+fn offer_text(offer: Offer) -> Str {
+  return match offer {
+    Percent(n) => str(n) + "% off"
+    Voucher(cents, above) => fmt.money(cents) + " off above " + fmt.money(above)
+    Free(n) => "buy " + str(n) + ", get one free"
+  }
+}
+
+fn is_running(campaign: Campaign, day: Int) -> Bool {
+  return day >= campaign.from && day <= campaign.to
+}
+
+fn by_code(all: List<Campaign>, code: Str) -> Option<Campaign> {
+  for campaign in all {
+    if campaign.code == code {
+      return Some(campaign)
+    }
+  }
+  return None
+}
+
+fn running(all: List<Campaign>, day: Int) -> List<Campaign> {
+  var out: List<Campaign> = []
+  for campaign in all {
+    if is_running(campaign, day) {
+      out = push(out, campaign)
+    }
+  }
+  return out
+}
+
+fn applies(campaign: Campaign, item: items.Item) -> Bool {
+  return match campaign.category {
+    Some(category) => item.category == category
+    None => true
+  }
+}
+
+fn affected(campaign: Campaign, order: orders.Order, catalogue: List<items.Item>) -> Int
+  doc "The part of an order that a campaign is about, in cents."
+{
+  var sum = 0
+  for line in order.lines {
+    match items.by_code(catalogue, line.code) {
+      None => {
+      }
+      Some(item) => {
+        if applies(campaign, item) {
+          sum = sum + orders.line_total(line, catalogue)
+        }
+      }
+    }
+  }
+  return sum
+}
+
+fn free_units(campaign: Campaign, order: orders.Order, catalogue: List<items.Item>, every: Int) -> Int
+  doc "The value of units that are free."
+{
+  var sum = 0
+  for line in order.lines {
+    match items.by_code(catalogue, line.code) {
+      None => {
+      }
+      Some(item) => {
+        if applies(campaign, item) {
+          sum = sum + line.qty / (every + 1) * item.price
+        }
+      }
+    }
+  }
+  return sum
+}
+
+fn reduction(campaign: Campaign, order: orders.Order, catalogue: List<items.Item>) -> Int {
+  if !is_running(campaign, order.day) {
+    return 0
+  }
+  let sum = affected(campaign, order, catalogue)
+  return match campaign.offer {
+    Percent(n) => maths.share(sum, n)
+    Voucher(cents, above) => if sum >= above { cents } else { 0 }
+    Free(n) => free_units(campaign, order, catalogue, n)
+  }
+}
+
+fn best(all: List<Campaign>, order: orders.Order, catalogue: List<items.Item>) -> Option<Campaign>
+  doc "Campaigns cannot be combined; the customer gets the best one."
+{
+  var found: Option<Campaign> = None
+  var most = 0
+  for campaign in all {
+    if reduction(campaign, order, catalogue) > most {
+      most = reduction(campaign, order, catalogue)
+      found = Some(campaign)
+    }
+  }
+  return found
+}
+
+fn result(campaign: Campaign, all: List<orders.Order>, catalogue: List<items.Item>) -> Int
+  doc "Sales of the affected goods during the campaign, less its cost and the reductions."
+{
+  var sum = -campaign.cost
+  for order in all {
+    if is_running(campaign, order.day) && reports.counts(order.status) {
+      sum = sum + affected(campaign, order, catalogue) - reduction(campaign, order, catalogue)
+    }
+  }
+  return sum
+}
+
+fn poster(campaign: Campaign) -> Str {
+  let what = match campaign.category {
+    Some(category) => " on " + items.category_name(category)
+    None => ""
+  }
+  return tables.heading(campaign.name, 30) + "\n" + offer_text(campaign.offer) + what + "\nuntil " + dates.show(campaign.to) + " with the code " + campaign.code
+}
+
+fn sample() -> List<Campaign> {
+  return [
+    Campaign {
+      code: "TOOL10",
+      name: "tool week",
+      offer: Offer.Percent(10),
+      category: Some(items.Category.Tool),
+      from: 9500,
+      to: 9506,
+      cost: 5000,
+    },
+    Campaign {
+      code: "FIVE",
+      name: "new year",
+      offer: Offer.Voucher(500, 4000),
+      category: None,
+      from: 9497,
+      to: 9510,
+      cost: 0,
+    },
+    Campaign {
+      code: "SCREWS",
+      name: "screws",
+      offer: Offer.Free(10),
+      category: Some(items.Category.Part),
+      from: 9400,
+      to: 9499,
+      cost: 0,
+    },
+  ]
+}
+
+test "campaigns" {
+  let order = samples.order()
+  assert reduction(sample()[0], order, samples.catalogue()) == 250
+  match best(sample(), order, samples.catalogue()) {
+    None => {
+      assert false
+    }
+    Some(campaign) => {
+      assert campaign.code == "FIVE"
+    }
+  }
+  assert reduction(sample()[2], order, samples.catalogue()) == 0
+  assert free_units(sample()[2], order, samples.catalogue(), 10) == 150
+  assert result(sample()[0], samples.all_orders(), samples.catalogue()) == 7937
+  assert contains(poster(sample()[0]), "10% off on tools\nuntil 2026-01-10 with the code TOOL10")
+  assert len(running(sample(), 9508)) == 1
+}

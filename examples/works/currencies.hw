@@ -1,0 +1,104 @@
+// Amounts in other currencies.
+enum Currency {
+  Eur,
+  Usd,
+  Chf,
+  Pln,
+}
+
+record Rate {
+  currency: Currency,
+  // cents of the currency for 100 euros
+  per_hundred: Int,
+  day: Int,
+}
+
+fn code(currency: Currency) -> Str {
+  return match currency {
+    Eur => "EUR"
+    Usd => "USD"
+    Chf => "CHF"
+    Pln => "PLN"
+  }
+}
+
+fn read_code(s: Str) -> Option<Currency> {
+  return match upper(s) {
+    "EUR" => Some(Currency.Eur)
+    "USD" => Some(Currency.Usd)
+    "CHF" => Some(Currency.Chf)
+    "PLN" => Some(Currency.Pln)
+    _ => None
+  }
+}
+
+fn of_country(country: Str) -> Currency {
+  return match country {
+    "US" => Currency.Usd
+    "CH" => Currency.Chf
+    "PL" => Currency.Pln
+    _ => Currency.Eur
+  }
+}
+
+fn rate_on(rates: List<Rate>, currency: Currency, day: Int) -> Option<Rate>
+  doc "The newest rate that was known on a day."
+{
+  var best: Option<Rate> = None
+  for rate in rates {
+    if rate.currency == currency && rate.day <= day {
+      match best {
+        None => {
+          best = Some(rate)
+        }
+        Some(old) => {
+          if rate.day > old.day {
+            best = Some(rate)
+          }
+        }
+      }
+    }
+  }
+  return best
+}
+
+fn from_euro(cents: Int, rate: Rate) -> Int {
+  return maths.round_div(cents * rate.per_hundred, 10000)
+}
+
+fn to_euro(cents: Int, rate: Rate) -> Int {
+  return maths.round_div(cents * 10000, rate.per_hundred)
+}
+
+fn show(cents: Int, currency: Currency) -> Str {
+  return fmt.money(cents) + " " + code(currency)
+}
+
+fn both(cents: Int, rate: Rate) -> Str
+  doc "An amount in euros with its value in the other currency."
+{
+  return show(cents, Currency.Eur) + " (" + show(from_euro(cents, rate), rate.currency) + ")"
+}
+
+fn sample() -> List<Rate> {
+  return [
+    Rate { currency: Currency.Usd, per_hundred: 11000, day: 9490 },
+    Rate { currency: Currency.Usd, per_hundred: 11200, day: 9500 },
+    Rate { currency: Currency.Chf, per_hundred: 9500, day: 9495 },
+  ]
+}
+
+test "rates" {
+  assert rate_on(sample(), Currency.Usd, 9499) == Some(sample()[0])
+  assert rate_on(sample(), Currency.Usd, 9600) == Some(sample()[1])
+  assert rate_on(sample(), Currency.Pln, 9600) == None
+  assert from_euro(1000, sample()[0]) == 1100
+  assert to_euro(1100, sample()[0]) == 1000
+  assert both(2000, sample()[2]) == "20.00 EUR (19.00 CHF)"
+}
+
+test "currency codes" {
+  assert read_code("usd") == Some(Currency.Usd)
+  assert read_code("xyz") == None
+  assert code(of_country("CH")) == "CHF"
+}

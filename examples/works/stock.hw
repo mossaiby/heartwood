@@ -1,0 +1,177 @@
+// What is on the shelves, worked out from a list of movements.
+enum Cause {
+  Received,
+  Picked,
+  Returned,
+  Damaged,
+  // after counting the shelf
+  Counted,
+}
+
+record Move {
+  code: Str,
+  qty: Int,
+  cause: Cause,
+  day: Int,
+}
+
+record Level {
+  code: Str,
+  on_hand: Int,
+  reserved: Int,
+  minimum: Int,
+}
+
+fn change(move: Move) -> Int
+  doc "How much a movement changes the stock. Counted movements hold the difference found."
+{
+  return match move.cause {
+    Received => move.qty
+    Picked => -move.qty
+    Returned => move.qty
+    Damaged => -move.qty
+    Counted => move.qty
+  }
+}
+
+fn cause_name(cause: Cause) -> Str {
+  return match cause {
+    Received => "received"
+    Picked => "picked"
+    Returned => "returned"
+    Damaged => "damaged"
+    Counted => "counted"
+  }
+}
+
+fn on_hand(moves: List<Move>, code: Str) -> Int {
+  var sum = 0
+  for move in moves {
+    if move.code == code {
+      sum = sum + change(move)
+    }
+  }
+  return sum
+}
+
+fn on_day(moves: List<Move>, day: Int) -> List<Move> {
+  var out: List<Move> = []
+  for move in moves {
+    if move.day == day {
+      out = push(out, move)
+    }
+  }
+  return out
+}
+
+fn free(level: Level) -> Int
+  doc "Stock that is not promised to an order."
+{
+  return max(0, level.on_hand - level.reserved)
+}
+
+fn is_low(level: Level) -> Bool {
+  return free(level) < level.minimum
+}
+
+fn level_of(levels: List<Level>, code: Str) -> Level
+  doc "The level of an item; an empty one if there is none."
+{
+  for level in levels {
+    if level.code == code {
+      return level
+    }
+  }
+  return Level { code: code, on_hand: 0, reserved: 0, minimum: 0 }
+}
+
+fn update(levels: List<Level>, moves: List<Move>) -> List<Level>
+  doc "Set the stock of every level from the movements."
+{
+  var out: List<Level> = []
+  for level in levels {
+    var next = level
+    next.on_hand = on_hand(moves, level.code)
+    out = push(out, next)
+  }
+  return out
+}
+
+fn reserve(levels: List<Level>, code: Str, qty: Int) -> Option<List<Level>>
+  doc "Promise stock to an order. None if there is not enough."
+{
+  var out: List<Level> = []
+  var done = false
+  for level in levels {
+    var next = level
+    if level.code == code && free(level) >= qty {
+      next.reserved = level.reserved + qty
+      done = true
+    }
+    out = push(out, next)
+  }
+  return if done { Some(out) } else { None }
+}
+
+fn low_codes(levels: List<Level>) -> List<Str> {
+  var out: List<Str> = []
+  for level in levels {
+    if is_low(level) {
+      out = push(out, level.code)
+    }
+  }
+  return out
+}
+
+fn value(levels: List<Level>, catalogue: List<items.Item>) -> Int
+  doc "What everything on the shelves is worth, in cents."
+{
+  var sum = 0
+  for level in levels {
+    sum = sum + level.on_hand * items.price_of(catalogue, level.code)
+  }
+  return sum
+}
+
+fn loss(moves: List<Move>, catalogue: List<items.Item>) -> Int
+  doc "The value of all damaged goods, in cents."
+{
+  var sum = 0
+  for move in moves {
+    if move.cause == Cause.Damaged {
+      sum = sum + move.qty * items.price_of(catalogue, move.code)
+    }
+  }
+  return sum
+}
+
+test "stock follows the movements" {
+  let moves = samples.moves()
+  assert on_hand(moves, "T-100") == 17
+  assert on_hand(moves, "P-200") == 100
+  assert on_hand(moves, "X-1") == 0
+  assert len(on_day(moves, 9500)) == 3
+}
+
+test "reserving" {
+  let levels = samples.levels()
+  match reserve(levels, "T-100", 5) {
+    None => {
+      assert false
+    }
+    Some(next) => {
+      assert free(level_of(next, "T-100")) == 10
+      assert reserve(next, "T-100", 11) == None
+    }
+  }
+  assert reserve(levels, "X-1", 1) == None
+}
+
+test "low stock" {
+  assert low_codes(samples.levels()) == ["C-300"]
+}
+
+test "values" {
+  assert value(samples.levels(), samples.catalogue()) == 36100
+  assert loss(samples.moves(), samples.catalogue()) == 1250
+}

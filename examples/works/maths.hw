@@ -1,0 +1,107 @@
+// Whole-number arithmetic used all over the program.
+fn round_div(a: Int, b: Int) -> Int
+  doc "Divide and round to the nearest whole number, halves away from zero."
+{
+  if b == 0 {
+    return 0
+  }
+  let half = abs(b) / 2
+  return if a >= 0 { (a + half) / b } else { (a - half) / b }
+}
+
+fn share(amount: Int, percent: Int) -> Int
+  doc "A percentage of an amount, rounded."
+{
+  return round_div(amount * percent, 100)
+}
+
+fn ceil_div(a: Int, b: Int) -> Int
+  doc "Divide and round up. For amounts that are not negative."
+{
+  return if b == 0 { 0 } else { (a + b - 1) / b }
+}
+
+fn clamp(n: Int, low: Int, high: Int) -> Int {
+  return max(low, min(n, high))
+}
+
+fn power(base: Int, exponent: Int) -> Int {
+  var out = 1
+  for _i in range(0, exponent) {
+    out = out * base
+  }
+  return out
+}
+
+fn total(numbers: List<Int>) -> Int {
+  var sum = 0
+  for n in numbers {
+    sum = sum + n
+  }
+  return sum
+}
+
+fn average(numbers: List<Int>) -> Int
+  doc "Rounded; 0 for an empty list."
+{
+  return round_div(total(numbers), len(numbers))
+}
+
+fn largest(numbers: List<Int>) -> Int
+  doc "0 for an empty list."
+{
+  if len(numbers) == 0 {
+    return 0
+  }
+  var best = numbers[0]
+  for n in numbers {
+    best = max(best, n)
+  }
+  return best
+}
+
+fn median(numbers: List<Int>) -> Int
+  doc "The middle number; the lower one of two."
+{
+  if len(numbers) == 0 {
+    return 0
+  }
+  return sort(numbers)[(len(numbers) - 1) / 2]
+}
+
+fn growth(before: Int, after: Int) -> Int
+  doc "Change in percent. 0 if there was nothing before."
+{
+  return round_div((after - before) * 100, abs(before))
+}
+
+fn split_evenly(amount: Int, parts: Int) -> List<Int>
+  doc "Split an amount into parts that differ by at most one and add up exactly."
+{
+  var out: List<Int> = []
+  if parts < 1 {
+    return out
+  }
+  for i in range(0, parts) {
+    out = push(out, amount / parts + (if i < amount % parts { 1 } else { 0 }))
+  }
+  return out
+}
+
+test "rounding" {
+  assert round_div(5, 2) == 3
+  assert round_div(-5, 2) == -3
+  assert round_div(4, 0) == 0
+  assert ceil_div(7, 3) == 3
+  assert share(999, 10) == 100
+  assert growth(200, 150) == -25
+}
+
+test "lists of numbers" {
+  assert average([1, 2, 4]) == 2
+  assert largest([-3, -1]) == -1
+  assert median([5, 1, 3, 2]) == 2
+  assert split_evenly(10, 3) == [4, 3, 3]
+  assert power(2, 10) == 1024
+  assert clamp(12, 0, 10) == 10
+}

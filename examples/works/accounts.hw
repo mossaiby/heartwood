@@ -1,0 +1,148 @@
+// The chart of accounts.
+enum Kind {
+  Asset,
+  Debt,
+  Equity,
+  Income,
+  Expense,
+}
+
+record Account {
+  number: Int,
+  name: Str,
+  kind: Kind,
+}
+
+const BANK: Int = 1200
+
+const CASH: Int = 1000
+
+const RECEIVABLES: Int = 1400
+
+const STOCK: Int = 1500
+
+const MACHINES: Int = 1700
+
+const PAYABLES: Int = 2000
+
+const TAX_DUE: Int = 2100
+
+const WAGES_DUE: Int = 2200
+
+const CAPITAL: Int = 3000
+
+const SALES: Int = 4000
+
+const SHIPPING_INCOME: Int = 4100
+
+const FEES: Int = 4200
+
+const GOODS: Int = 5000
+
+const WAGES: Int = 5100
+
+const FREIGHT: Int = 5200
+
+const DEPRECIATION: Int = 5300
+
+const TRAVEL: Int = 5400
+
+const WASTE: Int = 5500
+
+const REPAIRS: Int = 5600
+
+fn chart() -> List<Account> {
+  return [
+    Account { number: CASH, name: "cash", kind: Kind.Asset },
+    Account { number: BANK, name: "bank", kind: Kind.Asset },
+    Account { number: RECEIVABLES, name: "receivables", kind: Kind.Asset },
+    Account { number: STOCK, name: "stock", kind: Kind.Asset },
+    Account { number: MACHINES, name: "machines", kind: Kind.Asset },
+    Account { number: PAYABLES, name: "payables", kind: Kind.Debt },
+    Account { number: TAX_DUE, name: "tax due", kind: Kind.Debt },
+    Account { number: WAGES_DUE, name: "wages due", kind: Kind.Debt },
+    Account { number: CAPITAL, name: "capital", kind: Kind.Equity },
+    Account { number: SALES, name: "sales", kind: Kind.Income },
+    Account { number: SHIPPING_INCOME, name: "shipping", kind: Kind.Income },
+    Account { number: FEES, name: "fees", kind: Kind.Income },
+    Account { number: GOODS, name: "goods", kind: Kind.Expense },
+    Account { number: WAGES, name: "wages", kind: Kind.Expense },
+    Account { number: FREIGHT, name: "freight", kind: Kind.Expense },
+    Account { number: DEPRECIATION, name: "depreciation", kind: Kind.Expense },
+    Account { number: TRAVEL, name: "travel", kind: Kind.Expense },
+    Account { number: WASTE, name: "waste", kind: Kind.Expense },
+    Account { number: REPAIRS, name: "repairs", kind: Kind.Expense },
+  ]
+}
+
+fn by_number(all: List<Account>, number: Int) -> Option<Account> {
+  for account in all {
+    if account.number == number {
+      return Some(account)
+    }
+  }
+  return None
+}
+
+fn of_kind(all: List<Account>, kind: Kind) -> List<Account> {
+  var out: List<Account> = []
+  for account in all {
+    if account.kind == kind {
+      out = push(out, account)
+    }
+  }
+  return out
+}
+
+fn name_of(number: Int) -> Str {
+  return match by_number(chart(), number) {
+    Some(account) => account.name
+    None => "account " + str(number)
+  }
+}
+
+fn kind_name(kind: Kind) -> Str {
+  return match kind {
+    Asset => "assets"
+    Debt => "debts"
+    Equity => "equity"
+    Income => "income"
+    Expense => "expenses"
+  }
+}
+
+fn grows_with_debit(kind: Kind) -> Bool
+  doc "Assets and expenses grow with debits, everything else with credits."
+{
+  return match kind {
+    Asset => true
+    Expense => true
+    Debt => false
+    Equity => false
+    Income => false
+  }
+}
+
+fn is_yearly(kind: Kind) -> Bool
+  doc "Income and expenses start again at zero every year."
+{
+  return match kind {
+    Income => true
+    Expense => true
+    _ => false
+  }
+}
+
+test "the chart" {
+  assert name_of(BANK) == "bank"
+  assert name_of(9) == "account 9"
+  assert len(of_kind(chart(), Kind.Income)) == 3
+  assert kind_name(Kind.Debt) == "debts"
+  assert is_yearly(Kind.Expense) && !is_yearly(Kind.Asset)
+}
+
+test "account numbers are unique" {
+  for account in chart() {
+    assert by_number(chart(), account.number) == Some(account)
+  }
+}

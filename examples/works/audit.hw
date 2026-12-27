@@ -1,0 +1,176 @@
+// A record of who changed what.
+enum Thing {
+  Order(Int),
+  Invoice(Int),
+  Item(Str),
+  Person(Int),
+  Setting(Str),
+}
+
+record Change {
+  user: Str,
+  day: Int,
+  minute: Int,
+  thing: Thing,
+  before: Str,
+  after: Str,
+}
+
+fn thing_name(thing: Thing) -> Str {
+  return match thing {
+    Order(id) => "order " + str(id)
+    Invoice(id) => "invoice " + str(id)
+    Item(code) => "item " + code
+    Person(id) => "employee " + str(id)
+    Setting(name) => "setting " + name
+  }
+}
+
+fn by_user(all: List<Change>, user: Str) -> List<Change> {
+  var out: List<Change> = []
+  for change in all {
+    if change.user == user {
+      out = push(out, change)
+    }
+  }
+  return out
+}
+
+fn about(all: List<Change>, thing: Thing) -> List<Change> {
+  var out: List<Change> = []
+  for change in all {
+    if change.thing == thing {
+      out = push(out, change)
+    }
+  }
+  return out
+}
+
+fn on_day(all: List<Change>, day: Int) -> List<Change> {
+  var out: List<Change> = []
+  for change in all {
+    if change.day == day {
+      out = push(out, change)
+    }
+  }
+  return out
+}
+
+fn is_sensitive(thing: Thing) -> Bool {
+  return match thing {
+    Person(_) => true
+    Setting(_) => true
+    Invoice(_) => true
+    Order(_) => false
+    Item(_) => false
+  }
+}
+
+fn is_odd(change: Change) -> Bool
+  doc "Changes to sensitive things at night or on a weekend."
+{
+  return is_sensitive(change.thing) && (dates.is_weekend(change.day) || change.minute < clocks.NIGHT_TO || change.minute >= clocks.NIGHT_FROM)
+}
+
+fn odd_ones(all: List<Change>) -> List<Str> {
+  var out: List<Str> = []
+  for change in all {
+    if is_odd(change) {
+      out = push(out, line(change))
+    }
+  }
+  return out
+}
+
+fn line(change: Change) -> Str {
+  return dates.show(change.day) + " " + clocks.show(change.minute) + " " + change.user + " changed " + thing_name(change.thing) + " from " + change.before + " to " + change.after
+}
+
+fn value_before(all: List<Change>, thing: Thing, day: Int, current: Str) -> Str
+  doc "What a value was at the start of a day, going back from what it is now."
+{
+  for change in about(all, thing) {
+    if change.day >= day {
+      return change.before
+    }
+  }
+  return current
+}
+
+fn status_change(user: Str, order: orders.Order, next: orders.Status, day: Int, minute: Int) -> Change {
+  return Change {
+    user: user,
+    day: day,
+    minute: minute,
+    thing: Thing.Order(order.id),
+    before: orders.status_name(order.status),
+    after: orders.status_name(next),
+  }
+}
+
+fn save(path: Str, all: List<Change>) uses { Fs } {
+  var rows: List<Str> = []
+  for change in all {
+    rows = push(rows, line(change))
+  }
+  write_file(path, join(rows, "\n"))
+}
+
+fn most_active(all: List<Change>) -> Str {
+  var best = ""
+  var most = 0
+  for change in all {
+    if len(by_user(all, change.user)) > most {
+      most = len(by_user(all, change.user))
+      best = change.user
+    }
+  }
+  return best
+}
+
+fn sample() -> List<Change> {
+  return [
+    Change {
+      user: "mia",
+      day: 9500,
+      minute: 600,
+      thing: Thing.Setting("tax"),
+      before: "16",
+      after: "19",
+    },
+    Change {
+      user: "tom",
+      day: 9501,
+      minute: 610,
+      thing: Thing.Item("T-100"),
+      before: "12.00",
+      after: "12.50",
+    },
+    Change {
+      user: "tom",
+      day: 9502,
+      minute: 1380,
+      thing: Thing.Person(2),
+      before: "1700",
+      after: "1800",
+    },
+    Change {
+      user: "tom",
+      day: 9503,
+      minute: 700,
+      thing: Thing.Item("T-100"),
+      before: "12.50",
+      after: "13.00",
+    },
+  ]
+}
+
+test "the record of changes" {
+  assert len(odd_ones(sample())) == 2
+  assert value_before(sample(), Thing.Item("T-100"), 9502, "13.00") == "12.50"
+  assert value_before(sample(), Thing.Item("T-100"), 9504, "13.00") == "13.00"
+  assert most_active(sample()) == "tom"
+  assert line(status_change("mia", samples.order(), orders.Status.Ready, 9501, 480)) == "2026-01-05 08:00 mia changed order 1 from open to ready"
+  save("log", [sample()[1]])
+  assert read_file("log") == Some("2026-01-05 10:10 tom changed item T-100 from 12.00 to 12.50")
+}

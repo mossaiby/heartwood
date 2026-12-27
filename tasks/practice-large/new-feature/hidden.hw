@@ -1,0 +1,24 @@
+fn since(day: Int) -> staff.Employee {
+  var mia = staff.sample()[0]
+  mia.since = day
+  return mia
+}
+
+test "extra pay for long service" {
+  let slip = payroll.make(since(5000), [], periods.of_day(9501))
+  assert slip.loyalty == 8400
+  assert payroll.gross(slip) == 458400
+  assert slip.insurance == 91680
+  assert slip.tax == payroll.income_tax(458400)
+  let lines = split(payroll.text(slip, "Mia"), "\n")
+  let plain = split(payroll.text(payroll.make(since(9000), [], periods.of_day(9501)), "Mia"), "\n")
+  assert len(lines) == len(plain) + 1
+  assert lines[7] == "long service              84.00"
+  assert slice(lines[8], 0, 3) == "tax"
+  assert slice(plain[7], 0, 3) == "tax"
+}
+
+test "ten full years" {
+  assert payroll.make(since(5848), [], periods.of_day(9501)).loyalty == 8400
+  assert payroll.make(since(5848), [], periods.of_day(9480)).loyalty == 0
+}

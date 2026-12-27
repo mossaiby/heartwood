@@ -1,0 +1,62 @@
+// Small helpers for text.
+fn repeat(part: Str, times: Int) -> Str {
+  var out = ""
+  for _i in range(0, times) {
+    out = out + part
+  }
+  return out
+}
+
+fn pad_left(s: Str, width: Int) -> Str
+  doc "Fill up with spaces on the left."
+{
+  return repeat(" ", max(0, width - len(s))) + s
+}
+
+fn pad_right(s: Str, width: Int) -> Str {
+  return s + repeat(" ", max(0, width - len(s)))
+}
+
+fn two_digits(n: Int) -> Str {
+  return if n < 10 { "0" + str(n) } else { str(n) }
+}
+
+fn money(cents: Int) -> Str
+  doc "An amount in cents as text, for example 12.50."
+{
+  let sign = if cents < 0 { "-" } else { "" }
+  return sign + str(abs(cents) / 100) + "." + two_digits(abs(cents) % 100)
+}
+
+fn percent(part: Int, whole: Int) -> Str {
+  return if whole == 0 { "-" } else { str(part * 100 / whole) + "%" }
+}
+
+fn row(cells: List<Str>) -> Str
+  doc "One line of a semicolon-separated file."
+{
+  return join(cells, ";")
+}
+
+fn plural(n: Int, word: Str) -> Str {
+  return str(n) + " " + (if n == 1 { word } else { word + "s" })
+}
+
+test "money" {
+  assert money(1250) == "12.50"
+  assert money(5) == "0.05"
+  assert money(-120) == "-1.20"
+}
+
+test "padding" {
+  assert pad_left("ab", 4) == "  ab"
+  assert pad_right("ab", 4) == "ab  "
+  assert pad_left("abcde", 4) == "abcde"
+}
+
+test "small words" {
+  assert percent(1, 4) == "25%"
+  assert percent(1, 0) == "-"
+  assert plural(1, "box") == "1 box"
+  assert plural(3, "line") == "3 lines"
+}

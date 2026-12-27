@@ -1,0 +1,195 @@
+// Offers to customers.
+enum State {
+  Draft,
+  Sent(Int),
+  Accepted(Int),
+  Declined(Str),
+}
+
+record Quote {
+  id: Int,
+  customer: Int,
+  lines: List<orders.Line>,
+  extra: Int,
+  days: Int,
+  state: State,
+}
+
+fn state_name(state: State) -> Str {
+  return match state {
+    Draft => "draft"
+    Sent(day) => "sent on " + dates.show(day)
+    Accepted(day) => "accepted on " + dates.show(day)
+    Declined(reason) => "declined: " + reason
+  }
+}
+
+fn is_valid(quote: Quote, day: Int) -> Bool
+  doc "A quote can be accepted for some days after it was sent."
+{
+  return match quote.state {
+    Sent(sent) => day <= sent + quote.days
+    _ => false
+  }
+}
+
+fn as_order(quote: Quote, id: Int, day: Int) -> orders.Order {
+  return orders.Order {
+    id: id,
+    customer: quote.customer,
+    day: day,
+    lines: quote.lines,
+    status: orders.Status.Open,
+  }
+}
+
+fn total(quote: Quote, customer: customers.Customer, catalogue: List<items.Item>) -> Int
+  doc "Net amount after the discount of the tier and the extra discount."
+{
+  return prices.less(orders.net(as_order(quote, 0, 0), customer, catalogue), quote.extra)
+}
+
+fn cost(quote: Quote, catalogue: List<items.Item>) -> Int {
+  var sum = 0
+  for line in quote.lines {
+    match items.by_code(catalogue, line.code) {
+      None => {
+      }
+      Some(item) => {
+        sum = sum + purchases.unit_cost(item) * line.qty
+      }
+    }
+  }
+  return sum
+}
+
+fn margin(quote: Quote, customer: customers.Customer, catalogue: List<items.Item>) -> Int
+  doc "In percent of the price."
+{
+  let asked = total(quote, customer, catalogue)
+  return maths.round_div((asked - cost(quote, catalogue)) * 100, asked)
+}
+
+fn needs_approval(quote: Quote, customer: customers.Customer, catalogue: List<items.Item>) -> Bool {
+  return quote.extra > 10 || margin(quote, customer, catalogue) < 20
+}
+
+fn send(quote: Quote, day: Int) -> Quote {
+  var out = quote
+  if quote.state == State.Draft {
+    out.state = State.Sent(day)
+  }
+  return out
+}
+
+fn accept(quote: Quote, day: Int) -> Quote {
+  var out = quote
+  if is_valid(quote, day) {
+    out.state = State.Accepted(day)
+  }
+  return out
+}
+
+fn by_id(all: List<Quote>, id: Int) -> Option<Quote> {
+  for quote in all {
+    if quote.id == id {
+      return Some(quote)
+    }
+  }
+  return None
+}
+
+fn of_customer(all: List<Quote>, customer: Int) -> List<Quote> {
+  var out: List<Quote> = []
+  for quote in all {
+    if quote.customer == customer {
+      out = push(out, quote)
+    }
+  }
+  return out
+}
+
+fn accepted_count(all: List<Quote>) -> Int {
+  var count = 0
+  for quote in all {
+    if is_accepted(quote.state) {
+      count = count + 1
+    }
+  }
+  return count
+}
+
+fn is_accepted(state: State) -> Bool {
+  return match state {
+    Accepted(_) => true
+    Draft => false
+    Sent(_) => false
+    Declined(_) => false
+  }
+}
+
+fn success_rate(all: List<Quote>) -> Int
+  doc "Accepted quotes in percent of all that were decided."
+{
+  var decided = 0
+  for quote in all {
+    match quote.state {
+      Accepted(_) => {
+        decided = decided + 1
+      }
+      Declined(_) => {
+        decided = decided + 1
+      }
+      _ => {
+      }
+    }
+  }
+  return maths.round_div(accepted_count(all) * 100, decided)
+}
+
+fn text(quote: Quote, customer: customers.Customer, catalogue: List<items.Item>) -> Str {
+  var rows = ["Offer " + str(quote.id) + " for " + customer.name]
+  for line in quote.lines {
+    rows = push(
+      rows,
+      fmt.pad_left(str(line.qty), 5) + " " + fmt.pad_right(items.name_of(catalogue, line.code), 12) + fmt.pad_left(fmt.money(orders.line_total(line, catalogue)), 10),
+    )
+  }
+  if quote.extra > 0 {
+    rows = push(rows, "extra discount " + str(quote.extra) + "%")
+  }
+  return join(push(rows, "total " + fmt.money(total(quote, customer, catalogue))), "\n")
+}
+
+fn sample() -> List<Quote> {
+  return [
+    Quote {
+      id: 1,
+      customer: 1,
+      lines: [orders.Line { code: "T-100", qty: 4 }],
+      extra: 5,
+      days: 30,
+      state: State.Draft,
+    },
+    Quote {
+      id: 2,
+      customer: 2,
+      lines: [orders.Line { code: "B-400", qty: 1 }],
+      extra: 0,
+      days: 14,
+      state: State.Accepted(9490),
+    },
+    Quote { id: 3, customer: 2, lines: [], extra: 0, days: 14, state: State.Declined("price") },
+  ]
+}
+
+test "quotes" {
+  let ada = samples.people()[0]
+  let quote = send(sample()[0], 9500)
+  assert total(quote, ada, samples.catalogue()) == 4750
+  assert margin(quote, ada, samples.catalogue()) == 37
+  assert !needs_approval(quote, ada, samples.catalogue())
+  assert is_accepted(accept(quote, 9530).state) && !is_accepted(accept(quote, 9531).state)
+  assert success_rate(sample()) == 50
+  assert text(quote, ada, samples.catalogue()) == "Offer 1 for Ada\n    4 hammer           50.00\nextra discount 5%\ntotal 47.50"
+}

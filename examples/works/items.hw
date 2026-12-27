@@ -1,0 +1,129 @@
+// The catalogue: everything the depot can hold.
+enum Category {
+  Tool,
+  Part,
+  Paint,
+  Book,
+}
+
+enum Measure {
+  Piece,
+  Metre,
+  Litre,
+}
+
+record Item {
+  code: Str,
+  name: Str,
+  category: Category,
+  unit: Measure,
+  // cents for one unit
+  price: Int,
+  // grams for one unit
+  weight: Int,
+}
+
+fn category_name(category: Category) -> Str {
+  return match category {
+    Tool => "tools"
+    Part => "parts"
+    Paint => "paint"
+    Book => "books"
+  }
+}
+
+fn unit_name(unit: Measure) -> Str {
+  return match unit {
+    Piece => "pc"
+    Metre => "m"
+    Litre => "l"
+  }
+}
+
+fn by_code(catalogue: List<Item>, code: Str) -> Option<Item> {
+  for item in catalogue {
+    if item.code == code {
+      return Some(item)
+    }
+  }
+  return None
+}
+
+fn in_category(catalogue: List<Item>, category: Category) -> List<Item> {
+  var out: List<Item> = []
+  for item in catalogue {
+    if item.category == category {
+      out = push(out, item)
+    }
+  }
+  return out
+}
+
+fn name_of(catalogue: List<Item>, code: Str) -> Str
+  doc "The name of an item, or its code if it is not in the catalogue."
+{
+  return match by_code(catalogue, code) {
+    Some(item) => item.name
+    None => code
+  }
+}
+
+fn price_of(catalogue: List<Item>, code: Str) -> Int {
+  return match by_code(catalogue, code) {
+    Some(item) => item.price
+    None => 0
+  }
+}
+
+fn weight_of(catalogue: List<Item>, code: Str) -> Int {
+  return match by_code(catalogue, code) {
+    Some(item) => item.weight
+    None => 0
+  }
+}
+
+fn is_hazardous(item: Item) -> Bool
+  doc "Hazardous goods cannot be sent by air."
+{
+  return item.category == Category.Paint
+}
+
+fn label(item: Item) -> Str
+  doc "The text on the shelf."
+{
+  return item.code + " " + item.name + " (" + fmt.money(item.price) + "/" + unit_name(item.unit) + ")"
+}
+
+fn is_valid_code(code: Str) -> Bool
+  doc "Codes have the form T-100: a letter, a dash and a number."
+{
+  let parts = split(code, "-")
+  if len(parts) != 2 || len(parts[0]) != 1 {
+    return false
+  }
+  return match parse_int(parts[1]) {
+    Some(n) => n > 0
+    None => false
+  }
+}
+
+test "catalogue" {
+  let all = samples.catalogue()
+  assert name_of(all, "T-100") == "hammer"
+  assert name_of(all, "X-1") == "X-1"
+  assert price_of(all, "X-1") == 0
+  assert len(in_category(all, Category.Part)) == 2
+}
+
+test "labels" {
+  let all = samples.catalogue()
+  assert label(all[0]) == "T-100 hammer (12.50/pc)"
+  assert category_name(Category.Paint) == "paint"
+}
+
+test "codes" {
+  assert is_valid_code("T-100")
+  assert !is_valid_code("T100")
+  assert !is_valid_code("TT-1")
+  assert !is_valid_code("T-x")
+}

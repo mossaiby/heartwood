@@ -1,0 +1,203 @@
+// What has to be bought or made, and when.
+enum Action {
+  Buy,
+  Make,
+}
+
+record Need {
+  code: Str,
+  qty: Int,
+  day: Int,
+  action: Action,
+  reason: Str,
+}
+
+fn action_name(action: Action) -> Str {
+  return match action {
+    Buy => "buy"
+    Make => "make"
+  }
+}
+
+fn from_order(order: orders.Order, levels: List<stock.Level>, all: List<recipes.Recipe>) -> List<Need>
+  doc "Goods of an order that are not on the shelf."
+{
+  var out: List<Need> = []
+  for line in order.lines {
+    let there = stock.free(stock.level_of(levels, line.code))
+    if there < line.qty {
+      out = push(
+        out,
+        make(
+          line.code,
+          line.qty - there,
+          dates.add_workdays(order.day, 3),
+          "order " + str(order.id),
+          all,
+        ),
+      )
+    }
+  }
+  return out
+}
+
+fn make(code: Str, qty: Int, day: Int, reason: Str, all: List<recipes.Recipe>) -> Need {
+  let action = if recipes.by_code(all, code) == None { Action.Buy } else { Action.Make }
+  return Need { code: code, qty: qty, day: day, action: action, reason: reason }
+}
+
+fn explode(need: Need, all: List<recipes.Recipe>) -> List<Need>
+  doc "The need itself and everything needed to make it, each a few days earlier."
+{
+  var out = [need]
+  match recipes.by_code(all, need.code) {
+    None => {
+    }
+    Some(recipe) => {
+      let start = need.day - maths.ceil_div(recipe.minutes * need.qty, 480)
+      for part in recipes.direct(recipe, need.qty) {
+        out = concat(out, explode(make(part.code, part.qty, start, "for " + need.code, all), all))
+      }
+    }
+  }
+  return out
+}
+
+fn merge(all: List<Need>) -> List<Need>
+  doc "One need for each item: the sum, on the earliest day."
+{
+  var out: List<Need> = []
+  for need in all {
+    var known = false
+    for i in range(0, len(out)) {
+      if out[i].code == need.code {
+        out[i].qty = out[i].qty + need.qty
+        out[i].day = min(out[i].day, need.day)
+        out[i].reason = "several"
+        known = true
+      }
+    }
+    if !known {
+      out = push(out, need)
+    }
+  }
+  return out
+}
+
+fn less_stock(all: List<Need>, levels: List<stock.Level>) -> List<Need>
+  doc "Take off what is on the shelf."
+{
+  var out: List<Need> = []
+  for need in all {
+    let rest = need.qty - stock.free(stock.level_of(levels, need.code))
+    if rest > 0 {
+      var next = need
+      next.qty = rest
+      out = push(out, next)
+    }
+  }
+  return out
+}
+
+fn to_buy(all: List<Need>) -> List<Need> {
+  var out: List<Need> = []
+  for need in all {
+    if need.action == Action.Buy {
+      out = push(out, need)
+    }
+  }
+  return out
+}
+
+fn to_make(all: List<Need>) -> List<Need> {
+  var out: List<Need> = []
+  for need in all {
+    if need.action == Action.Make {
+      out = push(out, need)
+    }
+  }
+  return out
+}
+
+fn order_day(need: Need, suppliers: List<purchases.Supplier>) -> Int
+  doc "The last day to order, so that goods arrive in time."
+{
+  let days = match purchases.supplier_of(suppliers, need.code) {
+    Some(supplier) => supplier.days
+    None => 10
+  }
+  var day = need.day
+  while dates.add_workdays(day, days) > need.day {
+    day = day - 1
+  }
+  return day
+}
+
+fn is_too_late(need: Need, suppliers: List<purchases.Supplier>, today: Int) -> Bool {
+  return order_day(need, suppliers) < today
+}
+
+fn as_purchase(need: Need, suppliers: List<purchases.Supplier>, today: Int) -> Option<purchases.Purchase> {
+  return match purchases.supplier_of(suppliers, need.code) {
+    Some(supplier) => Some(
+      purchases.Purchase {
+        supplier: supplier.name,
+        code: need.code,
+        qty: need.qty,
+        arrives: dates.add_workdays(today, supplier.days),
+      },
+    )
+    None => None
+  }
+}
+
+fn as_work(need: Need, id: Int, machine: Int, all: List<recipes.Recipe>) -> workorders.WorkOrder {
+  let minutes = recipes.work(all, need.code, need.qty)
+  return workorders.WorkOrder {
+    id: id,
+    code: need.code,
+    count: need.qty,
+    machine: machine,
+    start: need.day - maths.ceil_div(minutes, 480),
+    due: need.day,
+    state: workorders.State.Planned,
+  }
+}
+
+fn line(need: Need) -> Str {
+  return action_name(need.action) + " " + str(need.qty) + " x " + need.code + " by " + dates.show(need.day) + " (" + need.reason + ")"
+}
+
+fn sample() -> Need {
+  return Need { code: "S-900", qty: 4, day: 9515, action: Action.Make, reason: "order 9" }
+}
+
+test "what an order needs" {
+  var order = samples.order()
+  order.lines = [
+    orders.Line { code: "T-100", qty: 20 },
+    orders.Line { code: "S-900", qty: 1 },
+    orders.Line { code: "P-200", qty: 5 },
+  ]
+  let all = from_order(order, samples.levels(), recipes.sample())
+  assert len(all) == 2
+  assert line(all[0]) == "buy 5 x T-100 by 2026-01-08 (order 1)"
+  assert len(to_make(all)) == 1
+}
+
+test "exploding a need" {
+  let all = explode(sample(), recipes.sample())
+  assert len(all) == 5
+  assert all[1].code == "F-800" && all[1].qty == 8 && all[1].day == 9514
+  let bought = to_buy(merge(all))
+  assert bought[0].code == "P-200" && bought[0].qty == 119 && bought[0].day == 9513
+  assert less_stock(bought, samples.levels())[0].code == "P-500"
+}
+
+test "ordering in time" {
+  let need = make("C-300", 5, 9515, "x", recipes.sample())
+  assert order_day(need, samples.suppliers()) == 9511
+  assert is_too_late(need, samples.suppliers(), 9512)
+  assert as_purchase(need, samples.suppliers(), 9508) != None
+  assert as_work(sample(), 5, 1, recipes.sample()).start == 9514
+}

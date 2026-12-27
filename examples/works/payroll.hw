@@ -1,0 +1,174 @@
+// Monthly wages.
+record Slip {
+  employee: Int,
+  month: periods.Month,
+  base: Int,
+  night: Int,
+  overtime: Int,
+  allowance: Int,
+  tax: Int,
+  insurance: Int,
+}
+
+const NIGHT_PERCENT: Int = 25
+
+const OVERTIME_PERCENT: Int = 50
+
+const INSURANCE_PERCENT: Int = 20
+
+fn rate(employee: staff.Employee) -> Int
+  doc "Cents for one normal hour."
+{
+  return match employee.pay {
+    Hourly(cents) => cents
+    Monthly(cents) => maths.round_div(cents * 6000, employee.week * 433)
+  }
+}
+
+fn night_minutes(all: List<shifts.Shift>) -> Int {
+  var sum = 0
+  for shift in all {
+    sum = sum + clocks.night_minutes(shift.span)
+  }
+  return sum
+}
+
+fn target(employee: staff.Employee, month: periods.Month) -> Int
+  doc "Minutes to work in a month."
+{
+  return employee.week * periods.workdays(month) / 5
+}
+
+fn income_tax(cents: Int) -> Int
+  doc "Nothing up to 1000.00, then 14 percent, and 30 percent above 4000.00."
+{
+  let low = clamp_part(cents, 100000, 400000)
+  let high = max(0, cents - 400000)
+  return maths.share(low, 14) + maths.share(high, 30)
+}
+
+fn clamp_part(cents: Int, from: Int, to: Int) -> Int
+  doc "The part of an amount between two limits."
+{
+  return max(0, min(cents, to) - from)
+}
+
+fn make(employee: staff.Employee, all: List<shifts.Shift>, month: periods.Month) -> Slip {
+  let mine = shifts.in_month(shifts.of_employee(all, employee.id), month)
+  let worked = shifts.minutes(mine)
+  let extra = max(0, worked - target(employee, month))
+  let base = match employee.pay {
+    Hourly(cents) => maths.round_div(worked * cents, 60)
+    Monthly(cents) => cents
+  }
+  let nights = maths.share(maths.round_div(night_minutes(mine) * rate(employee), 60), NIGHT_PERCENT)
+  let overtime = maths.share(maths.round_div(extra * rate(employee), 60), OVERTIME_PERCENT)
+  let bonus = staff.allowance(employee.role)
+  let gross_pay = base + nights + overtime + bonus
+  return Slip {
+    employee: employee.id,
+    month: month,
+    base: base,
+    night: nights,
+    overtime: overtime,
+    allowance: bonus,
+    tax: income_tax(gross_pay),
+    insurance: maths.share(gross_pay, INSURANCE_PERCENT),
+  }
+}
+
+fn gross(slip: Slip) -> Int {
+  return slip.base + slip.night + slip.overtime + slip.allowance
+}
+
+fn payout(slip: Slip) -> Int {
+  return gross(slip) - slip.tax - slip.insurance
+}
+
+fn run(people: List<staff.Employee>, all: List<shifts.Shift>, month: periods.Month) -> List<Slip> {
+  var out: List<Slip> = []
+  for employee in people {
+    if staff.is_employed(employee, periods.first_day(month)) {
+      out = push(out, make(employee, all, month))
+    }
+  }
+  return out
+}
+
+fn total_gross(all: List<Slip>) -> Int {
+  var sum = 0
+  for slip in all {
+    sum = sum + gross(slip)
+  }
+  return sum
+}
+
+fn total_payout(all: List<Slip>) -> Int {
+  var sum = 0
+  for slip in all {
+    sum = sum + payout(slip)
+  }
+  return sum
+}
+
+fn bookings(all: List<Slip>, people: List<staff.Employee>) -> List<ledger.Entry> {
+  var out: List<ledger.Entry> = []
+  for slip in all {
+    if gross(slip) > 0 {
+      let day = periods.last_day(slip.month)
+      let center = match staff.by_id(people, slip.employee) {
+        Some(employee) => employee.center
+        None => 0
+      }
+      let note = "wages " + staff.name_of(people, slip.employee)
+      out = push(
+        out,
+        ledger.at_center(ledger.entry(day, accounts.WAGES, accounts.WAGES_DUE, gross(slip), note), center),
+      )
+      out = push(out, ledger.entry(day, accounts.WAGES_DUE, accounts.BANK, payout(slip), note))
+    }
+  }
+  return out
+}
+
+fn text(slip: Slip, name: Str) -> Str {
+  let columns = [tables.text_column(name, 20), tables.number_column("Cents", 10)]
+  return periods.name(slip.month) + "\n" + tables.draw(
+    columns,
+    [
+      ["base", fmt.money(slip.base)],
+      ["night work", fmt.money(slip.night)],
+      ["overtime", fmt.money(slip.overtime)],
+      ["allowance", fmt.money(slip.allowance)],
+      ["tax", fmt.money(-slip.tax)],
+      ["insurance", fmt.money(-slip.insurance)],
+      ["you get", fmt.money(payout(slip))],
+    ],
+  )
+}
+
+test "tax on wages" {
+  assert income_tax(100000) == 0
+  assert income_tax(200000) == 14000
+  assert income_tax(500000) == 72000
+}
+
+test "a slip" {
+  let slip = make(staff.sample()[1], shifts.sample(), periods.of_day(9501))
+  assert slip.base == 40500
+  // one night shift of eight hours
+  assert slip.night == 3600
+  assert slip.overtime == 0
+  assert payout(slip) == 35280
+  assert contains(text(slip, "Tom Reed"), "you get                  352.80")
+}
+
+test "the payroll run" {
+  let all = run(staff.sample(), shifts.sample(), periods.of_day(9501))
+  assert len(all) == 4
+  assert gross(all[0]) == 450000
+  assert payout(all[0]) == 303000
+  let booked = bookings(all, staff.sample())
+  assert ledger.balance_of(booked, accounts.WAGES) == total_gross(all)
+  assert centers.spent(booked, 10, 2026) == 494100
+}

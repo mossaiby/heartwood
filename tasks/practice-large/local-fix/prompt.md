@@ -1,0 +1,1 @@
+Some employees complain about their pay slips. Those who come at 22:00 and work through the night get the extra pay for night work, but those who start at 4 in the morning get none for the hours before 6. Find the cause and fix it.

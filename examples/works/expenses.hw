@@ -1,0 +1,133 @@
+// Business trips and what employees paid for them.
+enum Kind {
+  Ticket,
+  Hotel,
+  // kilometres with the own car
+  Car(Int),
+  // full days away
+  Meals(Int),
+}
+
+record Claim {
+  employee: Int,
+  day: Int,
+  kind: Kind,
+  amount: Int,
+  receipt: Bool,
+}
+
+const CENTS_PER_KM: Int = 30
+
+const MEALS_PER_DAY: Int = 2800
+
+const HOTEL_LIMIT: Int = 15000
+
+fn kind_name(kind: Kind) -> Str {
+  return match kind {
+    Ticket => "ticket"
+    Hotel => "hotel"
+    Car(km) => str(km) + " km by car"
+    Meals(days) => "meals for " + fmt.plural(days, "day")
+  }
+}
+
+fn refund(claim: Claim) -> Int
+  doc "What we pay back. Without a receipt only fixed rates are paid."
+{
+  return match claim.kind {
+    Ticket => if claim.receipt { claim.amount } else { 0 }
+    Hotel => if claim.receipt { min(claim.amount, HOTEL_LIMIT) } else { 0 }
+    Car(km) => km * CENTS_PER_KM
+    Meals(days) => days * MEALS_PER_DAY
+  }
+}
+
+fn remark(claim: Claim) -> Str {
+  if refund(claim) == 0 {
+    return "the receipt is missing"
+  }
+  return if refund(claim) < claim.amount {
+    fmt.money(claim.amount - refund(claim)) + " is above the limit"
+  } else {
+    ""
+  }
+}
+
+fn of_employee(all: List<Claim>, employee: Int) -> List<Claim> {
+  var out: List<Claim> = []
+  for claim in all {
+    if claim.employee == employee {
+      out = push(out, claim)
+    }
+  }
+  return out
+}
+
+fn total(all: List<Claim>) -> Int {
+  var sum = 0
+  for claim in all {
+    sum = sum + refund(claim)
+  }
+  return sum
+}
+
+fn report(all: List<Claim>, employee: staff.Employee) -> Str {
+  let columns = [
+    tables.text_column("Day", 10),
+    tables.text_column("What", 18),
+    tables.number_column("Refund", 10),
+    tables.text_column("Remark", 26),
+  ]
+  var rows: List<List<Str>> = []
+  let mine = of_employee(all, employee.id)
+  for claim in mine {
+    rows = push(
+      rows,
+      [dates.show(claim.day), kind_name(claim.kind), fmt.money(refund(claim)), remark(claim)],
+    )
+  }
+  return "Expenses of " + employee.name + "\n" + tables.draw(columns, push(rows, ["", "total", fmt.money(total(mine))]))
+}
+
+fn bookings(all: List<Claim>, people: List<staff.Employee>) -> List<ledger.Entry> {
+  var out: List<ledger.Entry> = []
+  for claim in all {
+    if refund(claim) > 0 {
+      let center = match staff.by_id(people, claim.employee) {
+        Some(employee) => employee.center
+        None => 0
+      }
+      out = push(
+        out,
+        ledger.at_center(
+          ledger.entry(claim.day, accounts.TRAVEL, accounts.BANK, refund(claim), kind_name(claim.kind)),
+          center,
+        ),
+      )
+    }
+  }
+  return out
+}
+
+fn sample() -> List<Claim> {
+  return [
+    Claim { employee: 1, day: 9502, kind: Kind.Hotel, amount: 18000, receipt: true },
+    Claim { employee: 1, day: 9502, kind: Kind.Car(210), amount: 0, receipt: false },
+    Claim { employee: 1, day: 9503, kind: Kind.Ticket, amount: 4500, receipt: false },
+    Claim { employee: 3, day: 9504, kind: Kind.Meals(2), amount: 0, receipt: false },
+  ]
+}
+
+test "refunds for trips" {
+  assert refund(sample()[0]) == 15000
+  assert total(of_employee(sample(), 1)) == 21300
+  assert remark(sample()[0]) == "30.00 is above the limit"
+  assert remark(sample()[2]) == "the receipt is missing"
+  assert contains(report(sample(), staff.sample()[0]), "210 km by car")
+}
+
+test "trips are booked" {
+  let all = bookings(sample(), staff.sample())
+  assert len(all) == 3
+  assert centers.spent(all, 20, 2026) == 5600
+}

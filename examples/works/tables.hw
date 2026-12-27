@@ -1,0 +1,72 @@
+// Tables for printed reports.
+enum Align {
+  Left,
+  Right,
+}
+
+record Column {
+  title: Str,
+  width: Int,
+  align: Align,
+}
+
+fn text_column(title: Str, width: Int) -> Column {
+  return Column { title: title, width: width, align: Align.Left }
+}
+
+fn number_column(title: Str, width: Int) -> Column {
+  return Column { title: title, width: width, align: Align.Right }
+}
+
+fn cell(column: Column, s: Str) -> Str {
+  let short = words.shorten(s, column.width)
+  return match column.align {
+    Left => fmt.pad_right(short, column.width)
+    Right => fmt.pad_left(short, column.width)
+  }
+}
+
+fn line(columns: List<Column>, cells: List<Str>) -> Str
+  doc "One row. Missing cells stay empty."
+{
+  var out: List<Str> = []
+  for i in range(0, len(columns)) {
+    out = push(out, cell(columns[i], if i < len(cells) { cells[i] } else { "" }))
+  }
+  return join(out, " ")
+}
+
+fn header(columns: List<Column>) -> Str {
+  var out: List<Str> = []
+  for column in columns {
+    out = push(out, column.title)
+  }
+  return line(columns, out)
+}
+
+fn width(columns: List<Column>) -> Int {
+  var sum = max(0, len(columns) - 1)
+  for column in columns {
+    sum = sum + column.width
+  }
+  return sum
+}
+
+fn draw(columns: List<Column>, rows: List<List<Str>>) -> Str {
+  var out = [header(columns), fmt.repeat("-", width(columns))]
+  for cells in rows {
+    out = push(out, line(columns, cells))
+  }
+  return join(out, "\n")
+}
+
+fn heading(s: Str, wide: Int) -> Str {
+  return join([words.center(upper(s), wide), fmt.repeat("=", wide)], "\n")
+}
+
+test "tables" {
+  let columns = [text_column("Name", 6), number_column("Sum", 5)]
+  assert width(columns) == 12
+  assert draw(columns, [["Ada", "1.50"], ["Benjamin"]]) == "Name     Sum\n------------\nAda     1.50\nBenj..      "
+  assert heading("ab", 4) == " AB \n===="
+}

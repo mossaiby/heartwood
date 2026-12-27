@@ -1,0 +1,161 @@
+// Who may do what in this program.
+enum Right {
+  Read,
+  Sell,
+  Buy,
+  Book,
+  Manage,
+}
+
+record User {
+  name: Str,
+  employee: Int,
+  rights: List<Right>,
+  locked: Bool,
+  fails: Int,
+  seen: Int,
+}
+
+const MAX_FAILS: Int = 3
+
+fn right_name(right: Right) -> Str {
+  return match right {
+    Read => "read"
+    Sell => "sell"
+    Buy => "buy"
+    Book => "book"
+    Manage => "manage"
+  }
+}
+
+fn default_rights(role: staff.Role) -> List<Right> {
+  return match role {
+    Worker => [Right.Read]
+    Driver => [Right.Read]
+    Clerk => [Right.Read, Right.Sell, Right.Book]
+    Lead(_) => [Right.Read, Right.Sell, Right.Buy, Right.Manage]
+    Trainee => []
+  }
+}
+
+fn may(user: User, right: Right) -> Bool {
+  return !user.locked && contains(user.rights, right)
+}
+
+fn by_name(all: List<User>, name: Str) -> Option<User> {
+  for user in all {
+    if user.name == name {
+      return Some(user)
+    }
+  }
+  return None
+}
+
+fn with_right(all: List<User>, right: Right) -> List<User> {
+  var out: List<User> = []
+  for user in all {
+    if may(user, right) {
+      out = push(out, user)
+    }
+  }
+  return out
+}
+
+fn create(employee: staff.Employee, day: Int) -> User {
+  return User {
+    name: words.slug(employee.name),
+    employee: employee.id,
+    rights: default_rights(employee.role),
+    locked: false,
+    fails: 0,
+    seen: day,
+  }
+}
+
+fn sign_in(user: User, right_password: Bool, day: Int) -> User
+  doc "Lock the account after three wrong passwords in a row."
+{
+  var out = user
+  if user.locked {
+    return out
+  }
+  if right_password {
+    out.fails = 0
+    out.seen = day
+  } else {
+    out.fails = user.fails + 1
+    out.locked = out.fails >= MAX_FAILS
+  }
+  return out
+}
+
+fn grant(user: User, right: Right) -> User {
+  var out = user
+  if !contains(user.rights, right) {
+    out.rights = push(user.rights, right)
+  }
+  return out
+}
+
+fn revoke(user: User, right: Right) -> User {
+  var out = user
+  out.rights = []
+  for old in user.rights {
+    if old != right {
+      out.rights = push(out.rights, old)
+    }
+  }
+  return out
+}
+
+fn to_lock(all: List<User>, people: List<staff.Employee>, today: Int) -> List<Str>
+  doc "Accounts of people who left, or that were not used for 90 days."
+{
+  var out: List<Str> = []
+  for user in all {
+    let gone = match staff.by_id(people, user.employee) {
+      Some(employee) => !staff.is_employed(employee, today)
+      None => true
+    }
+    if !user.locked && (gone || today - user.seen > 90) {
+      out = push(out, user.name)
+    }
+  }
+  return out
+}
+
+fn describe(user: User) -> Str {
+  var names: List<Str> = []
+  for right in user.rights {
+    names = push(names, right_name(right))
+  }
+  return user.name + (if user.locked { " (locked)" } else { "" }) + ": " + words.list_text(names)
+}
+
+fn sample() -> List<User> {
+  var out: List<User> = []
+  for employee in staff.sample() {
+    out = push(out, create(employee, 9500))
+  }
+  return out
+}
+
+test "rights" {
+  let mia = sample()[0]
+  assert may(mia, Right.Buy)
+  assert describe(revoke(mia, Right.Sell)) == "mia-stone: read, buy and manage"
+  assert describe(sample()[3]) == "jan-falk: nothing"
+  assert len(with_right(sample(), Right.Read)) == 3
+  assert may(grant(sample()[1], Right.Sell), Right.Sell)
+}
+
+test "signing in" {
+  var user = sample()[0]
+  for _i in range(0, 3) {
+    user = sign_in(user, false, 9501)
+  }
+  assert user.locked && !may(user, Right.Read)
+  assert sign_in(sign_in(sample()[0], false, 9501), true, 9502).fails == 0
+  assert to_lock(sample(), staff.sample(), 9521) == ["jan-falk"]
+  assert len(to_lock(sample(), staff.sample(), 9591)) == 4
+}

@@ -1,0 +1,143 @@
+// Where a parcel is.
+enum Event {
+  Packed,
+  Collected,
+  Moving(Str),
+  Delivered,
+  Failed(Str),
+}
+
+record Scan {
+  number: Str,
+  day: Int,
+  minute: Int,
+  event: Event,
+}
+
+fn event_name(event: Event) -> Str {
+  return match event {
+    Packed => "packed"
+    Collected => "collected"
+    Moving(city) => "on the way in " + city
+    Delivered => "delivered"
+    Failed(reason) => "not delivered: " + reason
+  }
+}
+
+fn number_for(parcel: parcels.Parcel, index: Int) -> Str
+  doc "Our number for a parcel, with a check digit at the end."
+{
+  let body = parcel.order * 100 + index
+  return words.initials(parcels.carrier_name(parcel.carrier)) + str(body) + str(check_digit(body))
+}
+
+fn check_digit(n: Int) -> Int {
+  var sum = 0
+  var left = n
+  var factor = 3
+  while left > 0 {
+    sum = sum + left % 10 * factor
+    factor = 4 - factor
+    left = left / 10
+  }
+  return (10 - sum % 10) % 10
+}
+
+fn of_parcel(all: List<Scan>, number: Str) -> List<Scan> {
+  var out: List<Scan> = []
+  for scan in all {
+    if scan.number == number {
+      out = push(out, scan)
+    }
+  }
+  return out
+}
+
+fn time_of(scan: Scan) -> Int {
+  return scan.day * clocks.DAY + scan.minute
+}
+
+fn latest(all: List<Scan>, number: Str) -> Option<Scan> {
+  var found: Option<Scan> = None
+  for scan in of_parcel(all, number) {
+    match found {
+      None => {
+        found = Some(scan)
+      }
+      Some(old) => {
+        if time_of(scan) >= time_of(old) {
+          found = Some(scan)
+        }
+      }
+    }
+  }
+  return found
+}
+
+fn is_delivered(all: List<Scan>, number: Str) -> Bool {
+  return match latest(all, number) {
+    Some(scan) => scan.event == Event.Delivered
+    None => false
+  }
+}
+
+fn tries(all: List<Scan>, number: Str) -> Int {
+  var count = 0
+  for scan in of_parcel(all, number) {
+    match scan.event {
+      Failed(_) => {
+        count = count + 1
+      }
+      _ => {
+      }
+    }
+  }
+  return count
+}
+
+fn is_lost(all: List<Scan>, number: Str, today: Int) -> Bool
+  doc "No news for more than a week."
+{
+  return match latest(all, number) {
+    Some(scan) => scan.event != Event.Delivered && today - scan.day > 7
+    None => false
+  }
+}
+
+fn is_on_time(all: List<Scan>, number: Str, sent: Int, carrier: parcels.Carrier) -> Bool {
+  return match latest(all, number) {
+    Some(scan) => scan.event == Event.Delivered && scan.day <= parcels.arrival(sent, carrier)
+    None => false
+  }
+}
+
+fn history(all: List<Scan>, number: Str) -> Str {
+  var rows = ["Parcel " + number]
+  for scan in of_parcel(all, number) {
+    rows = push(rows, dates.show(scan.day) + " " + clocks.show(scan.minute) + " " + event_name(scan.event))
+  }
+  return join(rows, "\n")
+}
+
+fn sample() -> List<Scan> {
+  return [
+    Scan { number: "C1015", day: 9501, minute: 900, event: Event.Packed },
+    Scan { number: "C1015", day: 9501, minute: 1020, event: Event.Collected },
+    Scan { number: "C1015", day: 9502, minute: 600, event: Event.Failed("nobody at home") },
+    Scan { number: "C1015", day: 9503, minute: 610, event: Event.Delivered },
+    Scan { number: "P2017", day: 9501, minute: 800, event: Event.Moving("Hamburg") },
+  ]
+}
+
+test "tracking" {
+  assert is_delivered(sample(), "C1015")
+  assert tries(sample(), "C1015") == 1
+  assert is_lost(sample(), "P2017", 9509) && !is_lost(sample(), "P2017", 9508)
+  assert !is_on_time(sample(), "C1015", 9501, parcels.Carrier.Courier)
+  assert split(history(sample(), "C1015"), "\n")[3] == "2026-01-06 10:00 not delivered: nobody at home"
+}
+
+test "parcel numbers" {
+  assert check_digit(101) == 4
+  assert number_for(parcels.Parcel { order: 1, weight: 500, carrier: parcels.Carrier.Courier }, 1) == "C1014"
+}

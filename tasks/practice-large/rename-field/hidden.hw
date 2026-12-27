@@ -1,0 +1,17 @@
+test "the renamed field is used everywhere" {
+  var order = samples.order()
+  assert order.number == 1
+  order.number = 8
+  assert archive.order_line(order) == "8;3;2026-01-05;O;T-100*2;P-200*60"
+  assert customs.make(order, samples.people()[1], samples.catalogue()).order == 8
+  assert loyalty.earn(order, samples.people()[2], samples.catalogue()).reason == loyalty.Reason.Bought(8)
+  assert quotes.as_order(quotes.sample()[0], 12, 9500).number == 12
+  assert agreements.orders_for(agreements.sample(), 9508, 70)[0].number == 70
+}
+
+test "other records are unchanged" {
+  assert staff.sample()[1].id == 2
+  assert samples.people()[1].id == 2
+  assert quotes.sample()[1].id == 2
+  assert workorders.sample()[1].id == 2
+}

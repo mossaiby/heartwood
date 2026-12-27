@@ -1,0 +1,23 @@
+fn sick(employee: Int, from: Int, to: Int) -> leave.Request {
+  return leave.Request { employee: employee, kind: leave.Kind.Sick, from: from, to: to, answer: leave.Answer.Granted }
+}
+
+test "sick pay" {
+  let people = staff.sample()
+  let january = periods.of_day(9501)
+  assert payroll.sick_pay(people[2], leave.sample(), january) == 51000
+  // only on holiday
+  assert payroll.sick_pay(people[0], leave.sample(), january) == 0
+  assert payroll.sick_pay(people[1], [], january) == 0
+}
+
+test "sick pay over the end of a month" {
+  let mia = staff.sample()[0]
+  // from Friday, 30 January, to Tuesday, 3 February
+  let all = [sick(1, 9526, 9530), sick(1, 9530, 9530), sick(2, 9501, 9510)]
+  assert payroll.sick_pay(mia, all, periods.of_day(9501)) == 19400
+  assert payroll.sick_pay(mia, all, periods.of_day(9530)) == 38800
+  var waiting = all[0]
+  waiting.answer = leave.Answer.Waiting
+  assert payroll.sick_pay(mia, [waiting], periods.of_day(9501)) == 0
+}

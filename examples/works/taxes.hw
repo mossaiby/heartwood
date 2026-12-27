@@ -1,0 +1,79 @@
+// What we owe the tax office.
+record Return {
+  month: periods.Month,
+  collected: Int,
+  paid: Int,
+}
+
+const FILING_DAYS: Int = 10
+
+fn collected(all: List<ledger.Entry>, month: periods.Month) -> Int {
+  return ledger.credits(ledger.in_month(all, month), accounts.TAX_DUE)
+}
+
+fn paid(all: List<ledger.Entry>, month: periods.Month) -> Int {
+  return ledger.debits(ledger.in_month(all, month), accounts.TAX_DUE)
+}
+
+fn prepare(all: List<ledger.Entry>, month: periods.Month) -> Return {
+  return Return { month: month, collected: collected(all, month), paid: paid(all, month) }
+}
+
+fn due(form: Return) -> Int
+  doc "Negative if we get money back."
+{
+  return form.collected - form.paid
+}
+
+fn filing_day(form: Return) -> Int
+  doc "The last day to send the form, moved past a weekend."
+{
+  var day = periods.last_day(form.month) + FILING_DAYS
+  while dates.is_weekend(day) {
+    day = day + 1
+  }
+  return day
+}
+
+fn payment(form: Return) -> List<ledger.Entry> {
+  let note = "tax for " + periods.name(form.month)
+  if due(form) > 0 {
+    return [ledger.entry(filing_day(form), accounts.TAX_DUE, accounts.BANK, due(form), note)]
+  }
+  return if due(form) < 0 {
+    [ledger.entry(filing_day(form), accounts.BANK, accounts.TAX_DUE, -due(form), note)]
+  } else {
+    []
+  }
+}
+
+fn text(form: Return) -> Str {
+  return join(
+    [
+      "Tax return for " + periods.name(form.month),
+      "collected " + fmt.pad_left(fmt.money(form.collected), 10),
+      "paid      " + fmt.pad_left(fmt.money(form.paid), 10),
+      "due       " + fmt.pad_left(fmt.money(due(form)), 10),
+      "file by " + dates.show(filing_day(form)),
+    ],
+    "\n",
+  )
+}
+
+fn quarter_due(all: List<ledger.Entry>, first: periods.Month) -> Int {
+  var sum = 0
+  for i in range(0, 3) {
+    sum = sum + due(prepare(all, periods.plus(first, i)))
+  }
+  return sum
+}
+
+test "tax returns" {
+  let all = journal.of_invoice(samples.invoice())
+  let form = prepare(all, periods.of_day(9501))
+  assert due(form) == 753
+  assert dates.show(filing_day(form)) == "2026-02-10"
+  assert payment(form)[0].amount == 753
+  assert quarter_due(all, periods.of_day(9501)) == 753
+  assert split(text(form), "\n")[3] == "due             7.53"
+}

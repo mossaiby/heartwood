@@ -1,0 +1,177 @@
+// Looking after the machines.
+enum Kind {
+  Oil,
+  Inspection,
+  Repair(Str),
+}
+
+record Job {
+  machine: Int,
+  kind: Kind,
+  day: Int,
+  minutes: Int,
+  cost: Int,
+}
+
+record Rule {
+  machine: Int,
+  kind: Kind,
+  // after this many minutes of running
+  every: Int,
+}
+
+fn kind_name(kind: Kind) -> Str {
+  return match kind {
+    Oil => "oil change"
+    Inspection => "inspection"
+    Repair(what) => "repair of the " + what
+  }
+}
+
+fn of_machine(all: List<Job>, machine: Int) -> List<Job> {
+  var out: List<Job> = []
+  for job in all {
+    if job.machine == machine {
+      out = push(out, job)
+    }
+  }
+  return out
+}
+
+fn total_cost(all: List<Job>) -> Int {
+  var sum = 0
+  for job in all {
+    sum = sum + job.cost
+  }
+  return sum
+}
+
+fn last_done(all: List<Job>, machine: Int, kind: Kind) -> Option<Int> {
+  var last: Option<Int> = None
+  for job in of_machine(all, machine) {
+    if job.kind == kind {
+      last = match last {
+        Some(day) => Some(max(day, job.day))
+        None => Some(job.day)
+      }
+    }
+  }
+  return last
+}
+
+fn times_done(all: List<Job>, machine: Int, kind: Kind) -> Int {
+  var count = 0
+  for job in of_machine(all, machine) {
+    if job.kind == kind {
+      count = count + 1
+    }
+  }
+  return count
+}
+
+fn is_due(rule: Rule, machine: machines.Machine, all: List<Job>) -> Bool
+  doc "Due if the machine has run longer than all the jobs so far allow."
+{
+  return machine.used >= (times_done(all, machine.id, rule.kind) + 1) * rule.every
+}
+
+fn due_list(rules: List<Rule>, tools: List<machines.Machine>, all: List<Job>) -> List<Str> {
+  var out: List<Str> = []
+  for rule in rules {
+    match machines.by_id(tools, rule.machine) {
+      None => {
+      }
+      Some(machine) => {
+        if is_due(rule, machine, all) {
+          out = push(out, machine.name + ": " + kind_name(rule.kind))
+        }
+      }
+    }
+  }
+  return out
+}
+
+fn start(machine: machines.Machine, day: Int, days: Int) -> machines.Machine {
+  var out = machine
+  out.state = machines.State.Service(day + days - 1)
+  return out
+}
+
+fn finish(machine: machines.Machine) -> machines.Machine {
+  var out = machine
+  out.state = match machine.state {
+    Running => machines.State.Running
+    _ => machines.State.Idle
+  }
+  return out
+}
+
+fn should_replace(machine: machines.Machine, all: List<Job>, price: Int) -> Bool
+  doc "Whether repairs have cost more than half of a new machine."
+{
+  var repairs = 0
+  for job in of_machine(all, machine.id) {
+    match job.kind {
+      Repair(_) => {
+        repairs = repairs + job.cost
+      }
+      _ => {
+      }
+    }
+  }
+  return repairs * 2 > price
+}
+
+fn bookings(all: List<Job>) -> List<ledger.Entry> {
+  var out: List<ledger.Entry> = []
+  for job in all {
+    if job.cost > 0 {
+      out = push(
+        out,
+        ledger.entry(job.day, accounts.REPAIRS, accounts.PAYABLES, job.cost, kind_name(job.kind)),
+      )
+    }
+  }
+  return out
+}
+
+fn history(all: List<Job>, machine: machines.Machine) -> Str {
+  var rows = ["History of " + machine.name]
+  for job in of_machine(all, machine.id) {
+    rows = push(
+      rows,
+      dates.show(job.day) + " " + kind_name(job.kind) + ", " + clocks.hours_text(job.minutes) + ", " + fmt.money(job.cost),
+    )
+  }
+  return join(push(rows, "total " + fmt.money(total_cost(of_machine(all, machine.id)))), "\n")
+}
+
+fn sample() -> List<Job> {
+  return [
+    Job { machine: 1, kind: Kind.Oil, day: 9400, minutes: 30, cost: 4000 },
+    Job { machine: 1, kind: Kind.Oil, day: 9450, minutes: 30, cost: 4500 },
+    Job { machine: 3, kind: Kind.Repair("pump"), day: 9499, minutes: 240, cost: 90000 },
+  ]
+}
+
+fn sample_rules() -> List<Rule> {
+  return [
+    Rule { machine: 1, kind: Kind.Oil, every: 18000 },
+    Rule { machine: 2, kind: Kind.Oil, every: 18000 },
+  ]
+}
+
+test "what is due" {
+  assert due_list(sample_rules(), machines.sample(), sample()) == ["welder A: oil change"]
+  assert last_done(sample(), 1, Kind.Oil) == Some(9450)
+  assert last_done(sample(), 1, Kind.Inspection) == None
+  assert !machines.is_available(start(machines.sample()[0], 9500, 2), 9501)
+  assert finish(machines.sample()[2]).state == machines.State.Idle
+}
+
+test "repairs" {
+  assert should_replace(machines.sample()[2], sample(), 170000)
+  assert !should_replace(machines.sample()[0], sample(), 1000)
+  assert ledger.balance_of(bookings(sample()), accounts.REPAIRS) == 98500
+  assert split(history(sample(), machines.sample()[2]), "\n")[1] == "2026-01-03 repair of the pump, 4h, 900.00"
+}

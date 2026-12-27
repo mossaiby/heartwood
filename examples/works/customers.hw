@@ -1,0 +1,95 @@
+// The people and shops we sell to.
+enum Tier {
+  Basic,
+  Silver,
+  Gold,
+}
+
+record Address {
+  street: Str,
+  city: Str,
+  // two letters
+  country: Str,
+}
+
+record Customer {
+  id: Int,
+  name: Str,
+  tier: Tier,
+  address: Address,
+  // cents that may be open at any time
+  credit: Int,
+}
+
+const HOME: Str = "DE"
+
+fn tier_name(tier: Tier) -> Str {
+  return match tier {
+    Basic => "basic"
+    Silver => "silver"
+    Gold => "gold"
+  }
+}
+
+fn tier_for(spent: Int) -> Tier
+  doc "The tier a customer has earned with the amount spent in a year."
+{
+  if spent >= 500000 {
+    return Tier.Gold
+  }
+  return if spent >= 100000 { Tier.Silver } else { Tier.Basic }
+}
+
+fn is_abroad(customer: Customer) -> Bool {
+  return customer.address.country != HOME
+}
+
+fn is_in_eu(country: Str) -> Bool {
+  return contains(["AT", "BE", "DE", "DK", "ES", "FR", "IT", "NL", "PL"], country)
+}
+
+fn address_lines(customer: Customer) -> List<Str> {
+  let home = [customer.name, customer.address.street, customer.address.city]
+  return if is_abroad(customer) { push(home, customer.address.country) } else { home }
+}
+
+fn by_id(all: List<Customer>, id: Int) -> Option<Customer> {
+  for customer in all {
+    if customer.id == id {
+      return Some(customer)
+    }
+  }
+  return None
+}
+
+fn name_of(all: List<Customer>, id: Int) -> Str {
+  return match by_id(all, id) {
+    Some(customer) => customer.name
+    None => "customer " + str(id)
+  }
+}
+
+fn summary(customer: Customer) -> Str {
+  return customer.name + ", " + tier_name(customer.tier) + ", credit " + fmt.money(customer.credit)
+}
+
+test "tiers" {
+  assert tier_for(0) == Tier.Basic
+  assert tier_for(100000) == Tier.Silver
+  assert tier_for(500000) == Tier.Gold
+}
+
+test "addresses" {
+  let all = samples.people()
+  assert address_lines(all[0]) == ["Ada", "Hill 1", "Bonn"]
+  assert address_lines(all[1]) == ["Ben", "Quai 2", "Lyon", "FR"]
+  assert is_in_eu("FR")
+  assert !is_in_eu("CH")
+}
+
+test "finding customers" {
+  let all = samples.people()
+  assert name_of(all, 2) == "Ben"
+  assert name_of(all, 9) == "customer 9"
+  assert summary(all[2]) == "Cleo, gold, credit 5000.00"
+}

@@ -1,0 +1,163 @@
+// Vans and trucks.
+enum Fuel {
+  Diesel,
+  Electric,
+}
+
+record Vehicle {
+  id: Int,
+  plate: Str,
+  fuel: Fuel,
+  capacity: Int,
+  km: Int,
+  checked: Int,
+  busy: List<Int>,
+}
+
+const CHECK_DAYS: Int = 365
+
+fn fuel_name(fuel: Fuel) -> Str {
+  return match fuel {
+    Diesel => "diesel"
+    Electric => "electric"
+  }
+}
+
+fn cost_per_km(fuel: Fuel) -> Int
+  doc "Cents, with wear."
+{
+  return match fuel {
+    Diesel => 42
+    Electric => 28
+  }
+}
+
+fn reach(fuel: Fuel) -> Int
+  doc "Kilometres in one day without a long stop."
+{
+  return match fuel {
+    Diesel => 600
+    Electric => 250
+  }
+}
+
+fn check_due(vehicle: Vehicle) -> Int {
+  return vehicle.checked + CHECK_DAYS
+}
+
+fn is_free(vehicle: Vehicle, day: Int) -> Bool {
+  return !contains(vehicle.busy, day) && day <= check_due(vehicle)
+}
+
+fn by_id(all: List<Vehicle>, id: Int) -> Option<Vehicle> {
+  for vehicle in all {
+    if vehicle.id == id {
+      return Some(vehicle)
+    }
+  }
+  return None
+}
+
+fn free_on(all: List<Vehicle>, day: Int) -> List<Vehicle> {
+  var out: List<Vehicle> = []
+  for vehicle in all {
+    if is_free(vehicle, day) {
+      out = push(out, vehicle)
+    }
+  }
+  return out
+}
+
+fn choose(all: List<Vehicle>, weight: Int, km: Int, day: Int) -> Option<Vehicle>
+  doc "The cheapest free vehicle that can carry the load that far."
+{
+  var found: Option<Vehicle> = None
+  for vehicle in free_on(all, day) {
+    if vehicle.capacity >= weight && reach(vehicle.fuel) >= km {
+      match found {
+        None => {
+          found = Some(vehicle)
+        }
+        Some(old) => {
+          if cost_per_km(vehicle.fuel) < cost_per_km(old.fuel) {
+            found = Some(vehicle)
+          }
+        }
+      }
+    }
+  }
+  return found
+}
+
+fn drive(vehicle: Vehicle, km: Int, day: Int) -> Vehicle {
+  var out = vehicle
+  out.km = vehicle.km + km
+  out.busy = push(vehicle.busy, day)
+  return out
+}
+
+fn describe(vehicle: Vehicle) -> Str {
+  return vehicle.plate + ", " + fuel_name(vehicle.fuel) + ", " + str(vehicle.km) + " km, next check " + dates.show(check_due(vehicle))
+}
+
+fn warnings(all: List<Vehicle>, today: Int) -> List<Str> {
+  var out: List<Str> = []
+  for vehicle in all {
+    if check_due(vehicle) < today {
+      out = push(out, vehicle.plate + " must not drive")
+    } else if check_due(vehicle) - today <= 30 {
+      out = push(out, vehicle.plate + " needs a check by " + dates.show(check_due(vehicle)))
+    }
+  }
+  return out
+}
+
+fn sample() -> List<Vehicle> {
+  return [
+    Vehicle {
+      id: 1,
+      plate: "KI-AB 1",
+      fuel: Fuel.Diesel,
+      capacity: 3500000,
+      km: 120000,
+      checked: 9300,
+      busy: [9502],
+    },
+    Vehicle {
+      id: 2,
+      plate: "KI-AB 2",
+      fuel: Fuel.Electric,
+      capacity: 900000,
+      km: 15000,
+      checked: 9150,
+      busy: [],
+    },
+  ]
+}
+
+test "choosing a vehicle" {
+  match choose(sample(), 500000, 100, 9501) {
+    None => {
+      assert false
+    }
+    Some(vehicle) => {
+      assert vehicle.id == 2
+    }
+  }
+  match choose(sample(), 500000, 400, 9501) {
+    None => {
+      assert false
+    }
+    Some(vehicle) => {
+      assert vehicle.id == 1
+    }
+  }
+  assert choose(sample(), 500000, 400, 9502) == None
+  assert !is_free(drive(sample()[1], 80, 9501), 9501)
+}
+
+test "vehicle checks" {
+  assert warnings(sample(), 9500) == ["KI-AB 2 needs a check by 2026-01-19"]
+  assert warnings(sample(), 9516) == ["KI-AB 2 must not drive"]
+  assert describe(sample()[0]) == "KI-AB 1, diesel, 120000 km, next check 2026-06-18"
+}

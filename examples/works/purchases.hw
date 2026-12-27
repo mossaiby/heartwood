@@ -1,0 +1,145 @@
+// Buying new stock.
+record Supplier {
+  name: Str,
+  codes: List<Str>,
+  // working days until goods arrive
+  days: Int,
+  // smallest order in cents
+  smallest: Int,
+}
+
+record Purchase {
+  supplier: Str,
+  code: Str,
+  qty: Int,
+  arrives: Int,
+}
+
+const COST_PERCENT: Int = 60
+
+fn unit_cost(item: items.Item) -> Int
+  doc "What we pay for one unit, estimated from its price."
+{
+  return item.price * COST_PERCENT / 100
+}
+
+fn supplier_of(all: List<Supplier>, code: Str) -> Option<Supplier>
+  doc "The fastest supplier of an item."
+{
+  var best: Option<Supplier> = None
+  for supplier in all {
+    if contains(supplier.codes, code) {
+      match best {
+        None => {
+          best = Some(supplier)
+        }
+        Some(old) => {
+          if supplier.days < old.days {
+            best = Some(supplier)
+          }
+        }
+      }
+    }
+  }
+  return best
+}
+
+fn missing(level: stock.Level) -> Int
+  doc "Units to buy, so that twice the minimum is free again."
+{
+  return if stock.is_low(level) { level.minimum * 2 - stock.free(level) } else { 0 }
+}
+
+fn quantity(supplier: Supplier, item: items.Item, needed: Int) -> Int
+  doc "Buy more than needed if the supplier has a smallest order."
+{
+  let cost = unit_cost(item)
+  if cost == 0 {
+    return needed
+  }
+  return max(needed, (supplier.smallest + cost - 1) / cost)
+}
+
+fn plan(levels: List<stock.Level>, all: List<Supplier>, catalogue: List<items.Item>, today: Int) -> List<Purchase> {
+  var out: List<Purchase> = []
+  for level in levels {
+    if missing(level) > 0 {
+      match supplier_of(all, level.code) {
+        None => {
+        }
+        Some(supplier) => {
+          match items.by_code(catalogue, level.code) {
+            None => {
+            }
+            Some(item) => {
+              out = push(
+                out,
+                Purchase {
+                  supplier: supplier.name,
+                  code: level.code,
+                  qty: quantity(supplier, item, missing(level)),
+                  arrives: dates.add_workdays(today, supplier.days),
+                },
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+  return out
+}
+
+fn cost(all: List<Purchase>, catalogue: List<items.Item>) -> Int {
+  var sum = 0
+  for purchase in all {
+    match items.by_code(catalogue, purchase.code) {
+      None => {
+      }
+      Some(item) => {
+        sum = sum + unit_cost(item) * purchase.qty
+      }
+    }
+  }
+  return sum
+}
+
+fn describe(purchase: Purchase) -> Str {
+  return str(purchase.qty) + " x " + purchase.code + " from " + purchase.supplier + ", arrives " + dates.show(purchase.arrives)
+}
+
+fn receive(purchase: Purchase) -> stock.Move {
+  return stock.Move {
+    code: purchase.code,
+    qty: purchase.qty,
+    cause: stock.Cause.Received,
+    day: purchase.arrives,
+  }
+}
+
+test "the fastest supplier" {
+  match supplier_of(samples.suppliers(), "C-300") {
+    None => {
+      assert false
+    }
+    Some(supplier) => {
+      assert supplier.name == "Quick"
+    }
+  }
+  assert supplier_of(samples.suppliers(), "X-1") == None
+}
+
+test "planning" {
+  let all = plan(samples.levels(), samples.suppliers(), samples.catalogue(), 9500)
+  assert len(all) == 1
+  assert all[0].qty == 18
+  assert cost(all, samples.catalogue()) == 9720
+  assert describe(all[0]) == "18 x C-300 from Quick, arrives 2026-01-06"
+  assert receive(all[0]).day == 9502
+}
+
+test "smallest orders" {
+  let supplier = samples.suppliers()[0]
+  assert quantity(supplier, samples.catalogue()[0], 1) == 14
+  assert quantity(supplier, samples.catalogue()[0], 20) == 20
+}

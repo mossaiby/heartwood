@@ -1,0 +1,184 @@
+// Who we talk to at our customers, and what was said.
+enum Channel {
+  Mail,
+  Call,
+  Visit,
+}
+
+record Contact {
+  id: Int,
+  customer: Int,
+  name: Str,
+  mail: Str,
+  language: Str,
+}
+
+record Talk {
+  contact: Int,
+  employee: Int,
+  channel: Channel,
+  day: Int,
+  note: Str,
+  again: Option<Int>,
+}
+
+fn channel_name(channel: Channel) -> Str {
+  return match channel {
+    Mail => "mail"
+    Call => "call"
+    Visit => "visit"
+  }
+}
+
+fn greeting(contact: Contact) -> Str {
+  return match contact.language {
+    "de" => "Guten Tag " + contact.name
+    "fr" => "Bonjour " + contact.name
+    _ => "Hello " + contact.name
+  }
+}
+
+fn is_mail(s: Str) -> Bool
+  doc "A simple check: one @, and a dot after it."
+{
+  let parts = split(s, "@")
+  return len(parts) == 2 && len(parts[0]) > 0 && contains(parts[1], ".") && !contains(s, " ")
+}
+
+fn by_id(all: List<Contact>, id: Int) -> Option<Contact> {
+  for contact in all {
+    if contact.id == id {
+      return Some(contact)
+    }
+  }
+  return None
+}
+
+fn at_customer(all: List<Contact>, customer: Int) -> List<Contact> {
+  var out: List<Contact> = []
+  for contact in all {
+    if contact.customer == customer {
+      out = push(out, contact)
+    }
+  }
+  return out
+}
+
+fn with_contact(all: List<Talk>, contact: Int) -> List<Talk> {
+  var out: List<Talk> = []
+  for talk in all {
+    if talk.contact == contact {
+      out = push(out, talk)
+    }
+  }
+  return out
+}
+
+fn to_repeat(all: List<Talk>, today: Int) -> List<Talk> {
+  var out: List<Talk> = []
+  for talk in all {
+    if talk.again != None && due_day(talk) <= today {
+      out = push(out, talk)
+    }
+  }
+  return out
+}
+
+fn due_day(talk: Talk) -> Int {
+  return match talk.again {
+    Some(day) => day
+    None => 0
+  }
+}
+
+fn last_talk(all: List<Talk>, people: List<Contact>, customer: Int) -> Option<Talk> {
+  var found: Option<Talk> = None
+  for contact in at_customer(people, customer) {
+    for talk in with_contact(all, contact.id) {
+      match found {
+        None => {
+          found = Some(talk)
+        }
+        Some(old) => {
+          if talk.day > old.day {
+            found = Some(talk)
+          }
+        }
+      }
+    }
+  }
+  return found
+}
+
+fn silent(all: List<Talk>, people: List<Contact>, clients: List<customers.Customer>, today: Int, days: Int) -> List<Str>
+  doc "Customers nobody has talked to for some days."
+{
+  var out: List<Str> = []
+  for client in clients {
+    let day = match last_talk(all, people, client.id) {
+      Some(talk) => talk.day
+      None => 0
+    }
+    if today - day > days {
+      out = push(out, client.name)
+    }
+  }
+  return out
+}
+
+fn line(talk: Talk, people: List<Contact>, team: List<staff.Employee>) -> Str {
+  let who = match by_id(people, talk.contact) {
+    Some(contact) => contact.name
+    None => "somebody"
+  }
+  return dates.show(talk.day) + " " + channel_name(talk.channel) + " by " + staff.name_of(team, talk.employee) + " with " + who + ": " + words.shorten(talk.note, 30)
+}
+
+fn problems(all: List<Contact>, clients: List<customers.Customer>) -> List<Str> {
+  var out: List<Str> = []
+  for contact in all {
+    if !is_mail(contact.mail) {
+      out = push(out, contact.name + ": bad mail address")
+    }
+    if customers.by_id(clients, contact.customer) == None {
+      out = push(out, contact.name + ": unknown customer")
+    }
+  }
+  return out
+}
+
+fn sample() -> List<Contact> {
+  return [
+    Contact { id: 1, customer: 2, name: "Luc", mail: "luc@example.com", language: "fr" },
+    Contact { id: 2, customer: 3, name: "Uta", mail: "uta example.com", language: "de" },
+  ]
+}
+
+fn sample_talks() -> List<Talk> {
+  return [
+    Talk {
+      contact: 1,
+      employee: 1,
+      channel: Channel.Call,
+      day: 9490,
+      note: "wants a better price for screws and nails",
+      again: Some(9504),
+    },
+    Talk {
+      contact: 1,
+      employee: 1,
+      channel: Channel.Visit,
+      day: 9400,
+      note: "first visit",
+      again: None,
+    },
+  ]
+}
+
+test "contacts" {
+  assert problems(sample(), samples.people()) == ["Uta: bad mail address"]
+  assert greeting(sample()[0]) == "Bonjour Luc"
+  assert to_repeat(sample_talks(), 9504) == [sample_talks()[0]]
+  assert silent(sample_talks(), sample(), samples.people(), 9500, 30) == ["Ada", "Cleo"]
+  assert line(sample_talks()[0], sample(), staff.sample()) == "2025-12-25 call by Mia Stone with Luc: wants a better price for scr.."
+}

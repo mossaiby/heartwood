@@ -1,0 +1,119 @@
+// Extra pay for people who sell.
+record Seller {
+  employee: Int,
+  customers_: List<Int>,
+  target: Int,
+}
+
+record Step {
+  from: Int,
+  percent: Int,
+}
+
+fn steps() -> List<Step>
+  doc "The share of the sales, by how much of the target was reached, in percent."
+{
+  return [
+    Step { from: 0, percent: 1 },
+    Step { from: 80, percent: 2 },
+    Step { from: 100, percent: 4 },
+    Step { from: 150, percent: 5 },
+  ]
+}
+
+fn percent_for(reached: Int) -> Int {
+  var out = 0
+  for step in steps() {
+    if reached >= step.from {
+      out = step.percent
+    }
+  }
+  return out
+}
+
+fn sales(seller: Seller, all: List<invoices.Invoice>, month: periods.Month) -> Int
+  doc "Net amounts of paid invoices of the seller's customers."
+{
+  var sum = 0
+  for invoice in all {
+    match invoice.state {
+      Paid(day) => {
+        if contains(seller.customers_, invoice.customer) && periods.contains_day(month, day) {
+          sum = sum + invoice.net
+        }
+      }
+      _ => {
+      }
+    }
+  }
+  return sum
+}
+
+fn reached(seller: Seller, all: List<invoices.Invoice>, month: periods.Month) -> Int {
+  return if seller.target == 0 { 100 } else { sales(seller, all, month) * 100 / seller.target }
+}
+
+fn amount(seller: Seller, all: List<invoices.Invoice>, month: periods.Month) -> Int {
+  return maths.share(sales(seller, all, month), percent_for(reached(seller, all, month)))
+}
+
+fn of_employee(all: List<Seller>, employee: Int) -> Option<Seller> {
+  for seller in all {
+    if seller.employee == employee {
+      return Some(seller)
+    }
+  }
+  return None
+}
+
+fn best(all: List<Seller>, bills: List<invoices.Invoice>, month: periods.Month) -> Option<Seller> {
+  var found: Option<Seller> = None
+  var most = 0
+  for seller in all {
+    if sales(seller, bills, month) > most {
+      most = sales(seller, bills, month)
+      found = Some(seller)
+    }
+  }
+  return found
+}
+
+fn list(all: List<Seller>, bills: List<invoices.Invoice>, people: List<staff.Employee>, month: periods.Month) -> Str {
+  let columns = [
+    tables.text_column("Seller", 12),
+    tables.number_column("Sales", 10),
+    tables.number_column("Target", 7),
+    tables.number_column("Bonus", 9),
+  ]
+  var rows: List<List<Str>> = []
+  for seller in all {
+    rows = push(
+      rows,
+      [
+        staff.name_of(people, seller.employee),
+        fmt.money(sales(seller, bills, month)),
+        str(reached(seller, bills, month)) + "%",
+        fmt.money(amount(seller, bills, month)),
+      ],
+    )
+  }
+  return tables.draw(columns, rows)
+}
+
+fn sample() -> List<Seller> {
+  return [
+    Seller { employee: 1, customers_: [1, 3], target: 4000 },
+    Seller { employee: 2, customers_: [2], target: 100000 },
+  ]
+}
+
+test "commissions" {
+  let bills = [invoices.pay(samples.invoice(), 9505), samples.invoice()]
+  let month = periods.of_day(9501)
+  assert percent_for(99) == 2
+  assert sales(sample()[0], bills, month) == 3958
+  assert amount(sample()[0], bills, month) == 79
+  assert best(sample(), bills, month) == Some(sample()[0])
+  assert best(sample(), [], month) == None
+  assert split(list(sample(), bills, staff.sample(), month), "\n")[2] == "Mia Stone         39.58     98%      0.79"
+}

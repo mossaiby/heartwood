@@ -1,0 +1,172 @@
+// Goods that are delivered again and again.
+enum Rhythm {
+  Weekly,
+  Monthly,
+  Quarterly,
+}
+
+record Agreement {
+  id: Int,
+  customer: Int,
+  lines: List<orders.Line>,
+  rhythm: Rhythm,
+  start: Int,
+  end: Option<Int>,
+  discount: Int,
+}
+
+fn rhythm_name(rhythm: Rhythm) -> Str {
+  return match rhythm {
+    Weekly => "every week"
+    Monthly => "every month"
+    Quarterly => "every quarter"
+  }
+}
+
+fn step(day: Int, rhythm: Rhythm) -> Int
+  doc "The next delivery after a day. Months keep the day, but never go past the end."
+{
+  let months = match rhythm {
+    Weekly => 0
+    Monthly => 1
+    Quarterly => 3
+  }
+  if months == 0 {
+    return day + 7
+  }
+  let date = dates.from_days(day)
+  let next = periods.plus(periods.of_day(day), months)
+  return min(periods.first_day(next) + date.day - 1, periods.last_day(next))
+}
+
+fn is_active(agreement: Agreement, day: Int) -> Bool {
+  return day >= agreement.start && (match agreement.end {
+    Some(last) => day <= last
+    None => true
+  })
+}
+
+fn deliveries(agreement: Agreement, from: Int, to: Int) -> List<Int> {
+  var out: List<Int> = []
+  var day = agreement.start
+  while day <= to && is_active(agreement, day) {
+    if day >= from {
+      out = push(out, day)
+    }
+    day = step(day, agreement.rhythm)
+  }
+  return out
+}
+
+fn orders_for(all: List<Agreement>, day: Int, first_id: Int) -> List<orders.Order>
+  doc "New orders for everything that is due on a day."
+{
+  var out: List<orders.Order> = []
+  for agreement in all {
+    if len(deliveries(agreement, day, day)) > 0 {
+      out = push(
+        out,
+        orders.Order {
+          id: first_id + len(out),
+          customer: agreement.customer,
+          day: day,
+          lines: agreement.lines,
+          status: orders.Status.Open,
+        },
+      )
+    }
+  }
+  return out
+}
+
+fn per_year(rhythm: Rhythm) -> Int {
+  return match rhythm {
+    Weekly => 52
+    Monthly => 12
+    Quarterly => 4
+  }
+}
+
+fn yearly_value(agreement: Agreement, customer: customers.Customer, catalogue: List<items.Item>) -> Int {
+  let one = orders.Order {
+    id: 0,
+    customer: customer.id,
+    day: agreement.start,
+    lines: agreement.lines,
+    status: orders.Status.Open,
+  }
+  return prices.less(orders.net(one, customer, catalogue), agreement.discount) * per_year(agreement.rhythm)
+}
+
+fn cancel(agreement: Agreement, today: Int) -> Agreement
+  doc "Ends with the month after next."
+{
+  var out = agreement
+  out.end = Some(periods.last_day(periods.plus(periods.of_day(today), 2)))
+  return out
+}
+
+fn ending(all: List<Agreement>, day: Int, within: Int) -> List<Agreement> {
+  var out: List<Agreement> = []
+  for agreement in all {
+    if is_active(agreement, day) && !is_active(agreement, day + within) {
+      out = push(out, agreement)
+    }
+  }
+  return out
+}
+
+fn of_customer(all: List<Agreement>, customer: Int) -> List<Agreement> {
+  var out: List<Agreement> = []
+  for agreement in all {
+    if agreement.customer == customer {
+      out = push(out, agreement)
+    }
+  }
+  return out
+}
+
+fn describe(agreement: Agreement, people: List<customers.Customer>) -> Str {
+  let until = match agreement.end {
+    Some(day) => " until " + dates.show(day)
+    None => ""
+  }
+  return customers.name_of(people, agreement.customer) + ": " + fmt.plural(len(agreement.lines), "item") + " " + rhythm_name(agreement.rhythm) + until
+}
+
+fn sample() -> List<Agreement> {
+  return [
+    Agreement {
+      id: 1,
+      customer: 1,
+      lines: [orders.Line { code: "P-200", qty: 100 }],
+      rhythm: Rhythm.Monthly,
+      start: 9527,
+      end: None,
+      discount: 0,
+    },
+    Agreement {
+      id: 2,
+      customer: 2,
+      lines: [orders.Line { code: "C-300", qty: 2 }],
+      rhythm: Rhythm.Weekly,
+      start: 9501,
+      end: Some(9520),
+      discount: 5,
+    },
+  ]
+}
+
+test "deliveries" {
+  assert deliveries(sample()[1], 9500, 9600) == [9501, 9508, 9515]
+  // the last day of January, then of February
+  assert dates.show(step(9527, Rhythm.Monthly)) == "2026-02-28"
+  assert len(orders_for(sample(), 9508, 70)) == 1
+  assert orders_for(sample(), 9508, 70)[0].id == 70
+}
+
+test "agreements" {
+  assert yearly_value(sample()[0], samples.people()[0], samples.catalogue()) == 34200
+  assert describe(cancel(sample()[0], 9530), samples.people()) == "Ada: 1 item every month until 2026-04-30"
+  assert ending(sample(), 9510, 20) == [sample()[1]]
+}

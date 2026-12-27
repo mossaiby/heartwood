@@ -1,0 +1,144 @@
+// Counting what is really there.
+record Count {
+  code: Str,
+  expected: Int,
+  found: Int,
+  by: Int,
+  day: Int,
+}
+
+enum Class {
+  A,
+  B,
+  C,
+}
+
+fn difference(count: Count) -> Int {
+  return count.found - count.expected
+}
+
+fn off_by(count: Count) -> Int
+  doc "In percent of what was expected."
+{
+  return if count.expected == 0 {
+    if count.found == 0 { 0 } else { 100 }
+  } else {
+    maths.round_div(abs(difference(count)) * 100, count.expected)
+  }
+}
+
+fn must_recount(count: Count, catalogue: List<items.Item>) -> Bool
+  doc "Count again if the difference is above 5 percent or worth more than 100.00."
+{
+  return off_by(count) > 5 || abs(difference(count)) * items.price_of(catalogue, count.code) > 10000
+}
+
+fn to_move(count: Count) -> stock.Move {
+  return stock.Move {
+    code: count.code,
+    qty: difference(count),
+    cause: stock.Cause.Counted,
+    day: count.day,
+  }
+}
+
+fn corrections(all: List<Count>) -> List<stock.Move> {
+  var out: List<stock.Move> = []
+  for count in all {
+    if difference(count) != 0 {
+      out = push(out, to_move(count))
+    }
+  }
+  return out
+}
+
+fn value(all: List<Count>, catalogue: List<items.Item>) -> Int
+  doc "What the differences are worth at cost. Negative for a loss."
+{
+  var sum = 0
+  for count in all {
+    match items.by_code(catalogue, count.code) {
+      None => {
+      }
+      Some(item) => {
+        sum = sum + difference(count) * purchases.unit_cost(item)
+      }
+    }
+  }
+  return sum
+}
+
+fn bookings(all: List<Count>, catalogue: List<items.Item>, day: Int) -> List<ledger.Entry> {
+  let cents = value(all, catalogue)
+  if cents == 0 {
+    return []
+  }
+  return if cents < 0 {
+    [ledger.entry(day, accounts.WASTE, accounts.STOCK, -cents, "stocktake")]
+  } else {
+    [ledger.entry(day, accounts.STOCK, accounts.WASTE, cents, "stocktake")]
+  }
+}
+
+fn class_of(level: stock.Level, levels: List<stock.Level>, catalogue: List<items.Item>) -> Class
+  doc "A: at least a third of all value. B: at least a tenth."
+{
+  let part = maths.round_div(stock.value([level], catalogue) * 100, stock.value(levels, catalogue))
+  return if part >= 33 { Class.A } else if part >= 10 { Class.B } else { Class.C }
+}
+
+fn days_between(class: Class) -> Int {
+  return match class {
+    A => 30
+    B => 90
+    C => 365
+  }
+}
+
+fn last_count(all: List<Count>, code: Str) -> Int
+  doc "0 if it was never counted."
+{
+  var day = 0
+  for count in all {
+    if count.code == code {
+      day = max(day, count.day)
+    }
+  }
+  return day
+}
+
+fn due(levels: List<stock.Level>, all: List<Count>, catalogue: List<items.Item>, today: Int) -> List<Str> {
+  var out: List<Str> = []
+  for level in levels {
+    if last_count(all, level.code) + days_between(class_of(level, levels, catalogue)) <= today {
+      out = push(out, level.code)
+    }
+  }
+  return out
+}
+
+fn line(count: Count, people: List<staff.Employee>) -> Str {
+  return dates.show(count.day) + " " + count.code + ": expected " + str(count.expected) + ", found " + str(count.found) + ", counted by " + staff.name_of(people, count.by)
+}
+
+fn sample() -> List<Count> {
+  return [
+    Count { code: "T-100", expected: 17, found: 16, by: 2, day: 9490 },
+    Count { code: "P-200", expected: 135, found: 137, by: 3, day: 9400 },
+  ]
+}
+
+test "differences" {
+  assert must_recount(sample()[0], samples.catalogue())
+  assert !must_recount(sample()[1], samples.catalogue())
+  assert value(sample(), samples.catalogue()) == -714
+  assert ledger.balance_of(bookings(sample(), samples.catalogue(), 9500), accounts.WASTE) == 714
+  assert len(corrections(sample())) == 2
+}
+
+test "counting again" {
+  assert class_of(samples.levels()[0], samples.levels(), samples.catalogue()) == Class.A
+  assert class_of(samples.levels()[1], samples.levels(), samples.catalogue()) == Class.B
+  assert due(samples.levels(), sample(), samples.catalogue(), 9500) == ["P-200", "C-300"]
+  assert line(sample()[0], staff.sample()) == "2025-12-25 T-100: expected 17, found 16, counted by Tom Reed"
+}

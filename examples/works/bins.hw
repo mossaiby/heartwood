@@ -1,0 +1,182 @@
+// Places on the shelves.
+record Bin {
+  aisle: Str,
+  shelf: Int,
+  code: Str,
+  qty: Int,
+  // grams the shelf can carry
+  limit: Int,
+}
+
+enum Zone {
+  Fast,
+  Slow,
+  Secure,
+}
+
+fn name(bin: Bin) -> Str {
+  return bin.aisle + "-" + fmt.two_digits(bin.shelf)
+}
+
+fn zone(bin: Bin) -> Zone {
+  return match bin.aisle {
+    "A" => Zone.Fast
+    "Z" => Zone.Secure
+    _ => Zone.Slow
+  }
+}
+
+fn zone_name(z: Zone) -> Str {
+  return match z {
+    Fast => "fast"
+    Slow => "slow"
+    Secure => "locked"
+  }
+}
+
+fn zone_for(item: items.Item) -> Zone {
+  return if items.is_hazardous(item) {
+    Zone.Secure
+  } else {
+    match item.category {
+      Part => Zone.Fast
+      _ => Zone.Slow
+    }
+  }
+}
+
+fn is_empty(bin: Bin) -> Bool {
+  return bin.qty == 0
+}
+
+fn load(bin: Bin, catalogue: List<items.Item>) -> Int {
+  return bin.qty * items.weight_of(catalogue, bin.code)
+}
+
+fn room_for(bin: Bin, item: items.Item) -> Int
+  doc "How many more units of an item fit. A bin holds only one kind of item."
+{
+  if !is_empty(bin) && bin.code != item.code {
+    return 0
+  }
+  return if item.weight == 0 { 1000 } else { max(0, bin.limit / item.weight - bin.qty) }
+}
+
+fn holding(all: List<Bin>, code: Str) -> List<Bin> {
+  var out: List<Bin> = []
+  for bin in all {
+    if bin.code == code && bin.qty > 0 {
+      out = push(out, bin)
+    }
+  }
+  return out
+}
+
+fn total(all: List<Bin>, code: Str) -> Int {
+  var sum = 0
+  for bin in all {
+    sum = sum + (if bin.code == code { bin.qty } else { 0 })
+  }
+  return sum
+}
+
+fn empty_count(all: List<Bin>) -> Int {
+  var count = 0
+  for bin in all {
+    if is_empty(bin) {
+      count = count + 1
+    }
+  }
+  return count
+}
+
+fn put(all: List<Bin>, item: items.Item, qty: Int) -> Option<List<Bin>>
+  doc "Put goods away in the right zone, filling bins that already hold them first. None if they do not fit."
+{
+  var out = all
+  var left = qty
+  for refill in [true, false] {
+    for i in range(0, len(out)) {
+      if zone(out[i]) == zone_for(item) && is_empty(out[i]) != refill {
+        let part = min(left, room_for(out[i], item))
+        if part > 0 {
+          out[i].code = item.code
+          out[i].qty = out[i].qty + part
+          left = left - part
+        }
+      }
+    }
+  }
+  return if left == 0 { Some(out) } else { None }
+}
+
+fn wrong_zone(all: List<Bin>, catalogue: List<items.Item>) -> List<Str> {
+  var out: List<Str> = []
+  for bin in all {
+    match items.by_code(catalogue, bin.code) {
+      None => {
+      }
+      Some(item) => {
+        if !is_empty(bin) && zone(bin) != zone_for(item) {
+          out = push(
+            out,
+            name(bin) + ": " + item.name + " belongs in the " + zone_name(zone_for(item)) + " zone",
+          )
+        }
+      }
+    }
+  }
+  return out
+}
+
+fn map(all: List<Bin>, catalogue: List<items.Item>) -> Str {
+  let columns = [
+    tables.text_column("Bin", 5),
+    tables.text_column("Item", 10),
+    tables.number_column("Qty", 5),
+    tables.number_column("Full", 5),
+  ]
+  var rows: List<List<Str>> = []
+  for bin in all {
+    rows = push(
+      rows,
+      [
+        name(bin),
+        if is_empty(bin) { "-" } else { items.name_of(catalogue, bin.code) },
+        str(bin.qty),
+        fmt.percent(load(bin, catalogue), bin.limit),
+      ],
+    )
+  }
+  return tables.draw(columns, rows)
+}
+
+fn sample() -> List<Bin> {
+  return [
+    Bin { aisle: "A", shelf: 1, code: "P-200", qty: 90, limit: 1000 },
+    Bin { aisle: "A", shelf: 2, code: "P-200", qty: 0, limit: 1000 },
+    Bin { aisle: "B", shelf: 1, code: "T-100", qty: 17, limit: 20000 },
+    Bin { aisle: "B", shelf: 2, code: "C-300", qty: 2, limit: 20000 },
+    Bin { aisle: "Z", shelf: 1, code: "C-300", qty: 10, limit: 15000 },
+  ]
+}
+
+test "putting goods away" {
+  match put(sample(), samples.catalogue()[1], 30) {
+    None => {
+      assert false
+    }
+    Some(next) => {
+      assert next[0].qty == 100 && next[1].qty == 20
+    }
+  }
+  assert put(sample(), samples.catalogue()[1], 111) == None
+  assert room_for(sample()[2], samples.catalogue()[1]) == 0
+}
+
+test "the map of bins" {
+  assert wrong_zone(sample(), samples.catalogue()) == ["B-02: varnish belongs in the locked zone"]
+  assert total(sample(), "C-300") == 12
+  assert empty_count(sample()) == 1
+  assert split(map(sample(), samples.catalogue()), "\n")[2] == "A-01  screw         90   90%"
+}

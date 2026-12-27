@@ -1,0 +1,192 @@
+// The machines in the workshop.
+enum State {
+  Running,
+  Idle,
+  // since a day
+  Broken(Int),
+  // until a day
+  Service(Int),
+}
+
+record Machine {
+  id: Int,
+  name: Str,
+  state: State,
+  // cents per hour
+  rate: Int,
+  // minutes per day
+  capacity: Int,
+  // minutes it has run in total
+  used: Int,
+  skill: Str,
+}
+
+fn state_name(state: State) -> Str {
+  return match state {
+    Running => "running"
+    Idle => "idle"
+    Broken(day) => "broken since " + dates.show(day)
+    Service(day) => "in service until " + dates.show(day)
+  }
+}
+
+fn is_available(machine: Machine, day: Int) -> Bool
+  doc "A machine in service is available again on the day after."
+{
+  return match machine.state {
+    Running => true
+    Idle => true
+    Broken(_) => false
+    Service(last) => day > last
+  }
+}
+
+fn by_id(all: List<Machine>, id: Int) -> Option<Machine> {
+  for machine in all {
+    if machine.id == id {
+      return Some(machine)
+    }
+  }
+  return None
+}
+
+fn available(all: List<Machine>, day: Int) -> List<Machine> {
+  var out: List<Machine> = []
+  for machine in all {
+    if is_available(machine, day) {
+      out = push(out, machine)
+    }
+  }
+  return out
+}
+
+fn capacity_on(all: List<Machine>, day: Int) -> Int {
+  var sum = 0
+  for machine in all {
+    sum = sum + (if is_available(machine, day) { machine.capacity } else { 0 })
+  }
+  return sum
+}
+
+fn name_of(all: List<Machine>, id: Int) -> Str {
+  return match by_id(all, id) {
+    Some(machine) => machine.name
+    None => "machine " + str(id)
+  }
+}
+
+fn run(machine: Machine, minutes: Int) -> Machine {
+  var out = machine
+  out.used = machine.used + minutes
+  out.state = State.Running
+  return out
+}
+
+fn replace(all: List<Machine>, changed: Machine) -> List<Machine> {
+  var out: List<Machine> = []
+  for machine in all {
+    out = push(out, if machine.id == changed.id { changed } else { machine })
+  }
+  return out
+}
+
+fn cost(machine: Machine, minutes: Int) -> Int {
+  return maths.round_div(minutes * machine.rate, 60)
+}
+
+fn cheapest(all: List<Machine>, skill: Str, day: Int) -> Option<Machine> {
+  var found: Option<Machine> = None
+  for machine in available(all, day) {
+    if machine.skill == skill {
+      match found {
+        None => {
+          found = Some(machine)
+        }
+        Some(old) => {
+          if machine.rate < old.rate {
+            found = Some(machine)
+          }
+        }
+      }
+    }
+  }
+  return found
+}
+
+fn operators(machine: Machine, all: List<skills.Skill>, people: List<staff.Employee>, day: Int) -> List<staff.Employee>
+  doc "Who may work on a machine today."
+{
+  return skills.able(all, people, machine.skill, skills.Level.Basic, day)
+}
+
+fn list(all: List<Machine>) -> Str {
+  let columns = [
+    tables.text_column("Machine", 10),
+    tables.text_column("State", 28),
+    tables.number_column("Hours", 8),
+    tables.number_column("Rate", 8),
+  ]
+  var rows: List<List<Str>> = []
+  for machine in all {
+    rows = push(
+      rows,
+      [machine.name, state_name(machine.state), str(machine.used / 60), fmt.money(machine.rate)],
+    )
+  }
+  return tables.draw(columns, rows)
+}
+
+fn sample() -> List<Machine> {
+  return [
+    Machine {
+      id: 1,
+      name: "welder A",
+      state: State.Idle,
+      rate: 4000,
+      capacity: 480,
+      used: 60000,
+      skill: "welding",
+    },
+    Machine {
+      id: 2,
+      name: "welder B",
+      state: State.Service(9503),
+      rate: 3000,
+      capacity: 480,
+      used: 12000,
+      skill: "welding",
+    },
+    Machine {
+      id: 3,
+      name: "press",
+      state: State.Broken(9499),
+      rate: 6000,
+      capacity: 960,
+      used: 90000,
+      skill: "pressing",
+    },
+  ]
+}
+
+test "availability" {
+  assert capacity_on(sample(), 9501) == 480
+  assert capacity_on(sample(), 9504) == 960
+  match cheapest(sample(), "welding", 9504) {
+    None => {
+      assert false
+    }
+    Some(machine) => {
+      assert machine.id == 2
+    }
+  }
+  assert cheapest(sample(), "pressing", 9504) == None
+  assert len(operators(sample()[0], skills.sample(), staff.sample(), 9500)) == 1
+}
+
+test "running a machine" {
+  let after = replace(sample(), run(sample()[0], 90))
+  assert after[0].used == 60090
+  assert after[0].state == State.Running
+  assert cost(sample()[0], 90) == 6000
+  assert contains(list(sample()), "in service until 2026-01-07")
+}

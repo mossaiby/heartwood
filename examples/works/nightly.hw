@@ -1,0 +1,155 @@
+// What the program does every night.
+record Office {
+  people: List<customers.Customer>,
+  catalogue: List<items.Item>,
+  levels: List<stock.Level>,
+  bills: List<invoices.Invoice>,
+  agreements: List<agreements.Agreement>,
+  recipes: List<recipes.Recipe>,
+  suppliers: List<purchases.Supplier>,
+  shelves: List<bins.Bin>,
+  log: List<Str>,
+}
+
+fn note(office: Office, s: Str) -> Office {
+  var out = office
+  out.log = push(office.log, s)
+  return out
+}
+
+fn new_orders(office: Office, all: List<orders.Order>, today: Int) -> List<orders.Order>
+  doc "Add the orders that are due from agreements."
+{
+  var last = 0
+  for order in all {
+    last = max(last, order.id)
+  }
+  return concat(all, agreements.orders_for(office.agreements, today, last + 1))
+}
+
+fn hold_risky(office: Office, all: List<orders.Order>) -> List<orders.Order>
+  doc "Cancel open orders of customers who had a final reminder or have no credit left."
+{
+  var out: List<orders.Order> = []
+  for order in all {
+    var next = order
+    if orders.can_change(order) {
+      if dunning.is_risky(office.bills, order.customer) {
+        next = orders.cancel(order, "unpaid invoices")
+      }
+      match customers.by_id(office.people, order.customer) {
+        None => {
+          next = orders.cancel(order, "unknown customer")
+        }
+        Some(customer) => {
+          if !invoices.has_credit(customer, office.bills, orders.net(order, customer, office.catalogue)) {
+            next = orders.cancel(order, "no credit")
+          }
+        }
+      }
+    }
+    out = push(out, next)
+  }
+  return out
+}
+
+fn shopping(office: Office, all: List<orders.Order>, today: Int) -> List<purchases.Purchase>
+  doc "Purchases for orders that cannot be filled, and for low stock."
+{
+  var wanted: List<needs.Need> = []
+  for order in all {
+    if orders.is_active(order.status) {
+      for need in needs.from_order(order, office.levels, office.recipes) {
+        wanted = concat(wanted, needs.explode(need, office.recipes))
+      }
+    }
+  }
+  var out = purchases.plan(office.levels, office.suppliers, office.catalogue, today)
+  for need in needs.to_buy(needs.merge(wanted)) {
+    match needs.as_purchase(need, office.suppliers, today) {
+      None => {
+      }
+      Some(purchase) => {
+        out = push(out, purchase)
+      }
+    }
+  }
+  return out
+}
+
+fn collect_money(office: Office, path: Str, today: Int) -> Office uses { Fs }
+  doc "Match the bank file with invoices, then remind the others."
+{
+  var out = office
+  let transfers = banking.load(path)
+  out.bills = dunning.run(banking.settle(office.bills, transfers), today)
+  return note(
+    out,
+    fmt.plural(len(transfers), "transfer") + ", " + fmt.plural(len(dunning.late(out.bills, today)), "late invoice"),
+  )
+}
+
+fn run(office: Office, conf: List<settings.Setting>) -> Office uses { Clock, Fs, Out } {
+  let today = now()
+  var all = new_orders(office, archive.load(app.ORDERS_FILE), today)
+  var out = collect_money(office, "bank.txt", today)
+  all = app.process_all(hold_risky(out, all), out.levels, out.catalogue)
+  archive.save(app.ORDERS_FILE, all)
+  let picks = picking.wave(all, out.shelves, settings.number(conf, "picking_minutes", 60))
+  out = note(out, fmt.plural(len(picks), "pick") + ", " + clocks.hours_text(picking.minutes(picks)))
+  for purchase in shopping(out, all, today) {
+    out = note(out, "buy " + purchases.describe(purchase))
+  }
+  print(tables.heading(settings.text(conf, "company", "?"), 30))
+  for s in out.log {
+    print(s)
+  }
+  return out
+}
+
+fn sample() -> Office {
+  return Office {
+    people: samples.people(),
+    catalogue: samples.catalogue(),
+    levels: samples.levels(),
+    bills: [samples.invoice()],
+    agreements: agreements.sample(),
+    recipes: recipes.sample(),
+    suppliers: samples.suppliers(),
+    shelves: bins.sample(),
+    log: [],
+  }
+}
+
+test "the nightly run" {
+  set_clock(9508)
+  archive.save(app.ORDERS_FILE, [samples.order()])
+  write_file("bank.txt", "1;2026-01-12;5841;Cleo;invoice 501")
+  let after = run(sample(), settings.defaults())
+  assert after.bills[0].state == invoices.State.Paid(9508)
+  assert after.log[0] == "1 transfer, 0 late invoices"
+  assert after.log[1] == "3 picks, 0h 17m"
+  let saved = archive.load(app.ORDERS_FILE)
+  assert len(saved) == 2
+  assert saved[1].customer == 2 && saved[1].status == orders.Status.Ready
+  assert contains(printed(), "HEART & WOOD")
+}
+
+test "orders on hold" {
+  var office = sample()
+  for _i in range(0, 3) {
+    office.bills = dunning.run(office.bills, 9600)
+  }
+  assert hold_risky(office, [samples.order()])[0].status == orders.Status.Cancelled("unpaid invoices")
+  office.people[2].credit = 100
+  office.bills = []
+  assert hold_risky(office, [samples.order()])[0].status == orders.Status.Cancelled("no credit")
+}
+
+test "shopping for orders" {
+  var order = samples.order()
+  order.lines = [orders.Line { code: "S-900", qty: 1 }]
+  let all = shopping(sample(), [order], 9501)
+  assert len(all) == 2
+  assert purchases.describe(all[1]) == "30 x P-200 from Steel, arrives 2026-01-12"
+}

@@ -183,6 +183,30 @@ After that, all four manuals were changed to show example calls as a name with p
 
 The small program cannot show what a graph is for, because an agent can read all of it. A second practice set therefore uses `examples/depot`, with 224 definitions in about 2,000 lines, and one task of each type (`tasks/practice-medium`).
 
+Even 2,000 lines are little for a graph. The case for it is that its cost should stay nearly flat while the cost of text grows with the program, and that can only be seen over several sizes. A third practice set (`tasks/practice-large`) therefore uses `examples/works`, a whole business system:
+
+| Practice program | Modules | Definitions | Lines |
+|---|---|---|---|
+| `examples/shop` | 2 | 19 | 150 |
+| `examples/depot` | 15 | 224 | 1,980 |
+| `examples/works` | 78 | 1,240 | 12,060 |
+
+Its tasks were chosen so that size matters:
+
+| Task | Why size matters |
+|---|---|
+| New function `payroll.sick_pay` | The parts it needs are in five other modules |
+| New feature: extra pay for long service | The change is local, but the helpers are elsewhere |
+| Local fix: missing night pay | The slip is printed in `payroll`; the cause is in `clocks` |
+| Rename `orders.Order.id` | Used in 15 modules, where many other records also have an `id` |
+| Second parameter for `fmt.money` | Called in 29 modules |
+| New case `items.Category.Garden` | Five places are found by the checker, two are not |
+
+Two limits of this program:
+
+- It contains copies of the depot modules, so medium and large are not independent programs.
+- Heartwood has no generics, so each record type needs its own lookup, filter and sum functions. These were written with a one-line shorthand and expanded into ordinary code. The program is therefore more regular than one that grew over years.
+
 T+ must get the same attention on the same practice tasks before the pilot. Otherwise only the side we hope for would be tuned.
 
 ### The same bug fix in each interface
