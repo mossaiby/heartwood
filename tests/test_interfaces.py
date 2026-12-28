@@ -212,7 +212,25 @@ class Manuals(unittest.TestCase):
             self.assertIn("has no parameter", s.call("test", {"x": 1}))
             self.assertIn("expected form", s.call("test", {"match": 1}))
         self.assertIn("needs `edits`", Text(SAMPLE).call("replace", {}))
+        s = Text(SAMPLE)
+        self.assertEqual(s.call("read", {"text": "x"}),
+                         "error: read needs `file` and has no parameter `text`; it takes `file`, `first` (optional), `last` (optional)")
+        self.assertIn("read has no parameter `file_text`;", s.call("read", {"file": "view.hw", "file_text": ""}))
         self.assertIn("expected form", Text(SAMPLE).call("replace", {"edits": [{"file": "a"}]}))
+
+
+    def test_other_names_for_the_file(self):
+        for cls in (c for c in INTERFACES.values() if issubclass(c, Text)):
+            s = cls(SAMPLE)
+            right = s.call("read", {"file": "view.hw"})
+            self.assertFalse(right.startswith("error"))
+            for name in ("file_path", "filePath", "file_name", "path"):
+                self.assertEqual(s.call("read", {name: "view.hw"}), right)
+            # two names for one parameter are not guessed at
+            self.assertIn("error:", s.call("read", {"file": "view.hw", "path": "orders.hw"}))
+            self.assertIn("error:", s.call("read", {"file_path": "view.hw", "path": "orders.hw"}))
+            out = s.call("replace", {"edits": [{"file_path": "view.hw", "old": "page: Int", "new": "page: Int"}]})
+            self.assertFalse(out.startswith("error"), out)
 
 
 class TextTools(unittest.TestCase):

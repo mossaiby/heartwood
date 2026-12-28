@@ -17,6 +17,7 @@ from .model import Model, ModelError, Reply, Usage
 from .task import ROOT, Task, score
 
 MAX_OUTPUT_CHARS = 40_000  # of one tool result, the same for every interface
+REPEATED = "note: you already made exactly this call, and nothing has changed since. Do something else."
 
 SYSTEM = """You are a programmer. Change a program written in Heartwood, a language described below, as
 the user asks. You can only see and change the program through the tools.
@@ -33,8 +34,8 @@ no holes. It is judged by tests you cannot see. You can make at most {turns} rep
 
 @dataclass(frozen=True)
 class Limits:
-    turns: int = 40
-    output_tokens: int = 100_000  # over the whole run
+    turns: int = 80
+    output_tokens: int = 200_000  # over the whole run
 
 
 def digest(x) -> str:
@@ -111,6 +112,7 @@ def _loop(task: Task, cls, model: Model, limits: Limits, log: Log, system: str, 
     usage, model_time, tool_time = Usage(), 0.0, 0.0
     ended = "turn limit"
     turns = 0
+    made: set[str] = set()  # calls since the program last changed
     while turns < limits.turns:
         turns += 1
         asked = digest(messages)
@@ -129,6 +131,13 @@ def _loop(task: Task, cls, model: Model, limits: Limits, log: Log, system: str, 
                 t = time.perf_counter()
                 output = clip(session.call(c.name, c.args))
                 spent = time.perf_counter() - t
+                this = digest([c.name, c.args])
+                if c.name in cls.writes and not output.startswith("error:"):
+                    made.clear()  # refused edits change nothing, so they do not get here
+                elif this in made:
+                    output += "\n" + REPEATED
+                else:
+                    made.add(this)
                 tool_time += spent
                 log.add("tool", turn=turns, id=c.id, name=c.name, output=output, seconds=round(spent, 4),
                         writes=c.name in cls.writes)

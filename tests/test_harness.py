@@ -117,6 +117,22 @@ class Loop(unittest.TestCase):
         self.assertIn("fn total", out[2])
         self.assertEqual((end["solved"], end["ended"], end["turns"]), (True, "done", 4))
 
+    def test_repeated_calls_are_pointed_out(self):
+        from harness.run import REPEATED
+        look = ("read", {"file": "orders.hw"})
+        for i in INTERFACES:
+            cls = INTERFACES[i]
+            read, edit = ("test", {}), solve(TASKS["local-fix"], i)
+            end, events = go("local-fix", i, [[read, read], [read], edit, [read], [read, ("test", {"match": "x"})]])
+            told = [e["output"].endswith(REPEATED) for e in events if e["event"] == "tool" and not e["writes"]]
+            self.assertEqual(told, [False, True, True, False, True, False], i)
+        # a refused edit changes nothing; one that works may be made again
+        no = ("replace", {"edits": [{"file": "orders.hw", "old": "not there", "new": ""}]})
+        yes = ("write", {"file": "extra.hw", "content": "const A: Int = 1\n"})
+        _, events = go("local-fix", "T", [[look, no, look, no], [yes, yes, look, no]])
+        told = [e["output"].endswith(REPEATED) for e in events if e["event"] == "tool"]
+        self.assertEqual(told, [False, False, True, True, False, False, False, False])
+
     def test_limits_and_refusal(self):
         look = [("files", {})]
         self.assertEqual(go("local-fix", "T", [look] * 9, turns=3)[0]["ended"], "turn limit")

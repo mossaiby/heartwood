@@ -10,7 +10,7 @@ from pathlib import Path
 from random import Random
 
 from .experiment import Plan, cost, log_path, open_plan
-from .run import read_log
+from .run import REPEATED, read_log
 from .task import TYPES
 
 # the decision rule (design, section 8)
@@ -40,6 +40,7 @@ class Run:
     write_chars: int   # arguments of writing tools
     seconds: dict
     lines_parsed: int
+    repeated: int = 0  # calls made again although nothing had changed
 
 
 def summarize(events: list[dict], plan: Plan) -> Run:
@@ -52,7 +53,7 @@ def summarize(events: list[dict], plan: Plan) -> Run:
                end["usage"], end["turns"], len(wrote), sum(e["writes"] and bad(e["output"]) for e in tools),
                sum(len(e["output"]) for e in tools if not e["writes"]),
                sum(len(json.dumps(c["args"], ensure_ascii=False)) for c in calls if c["id"] in wrote),
-               end["seconds"], end["lines_parsed"])
+               end["seconds"], end["lines_parsed"], sum(e["output"].endswith(REPEATED) for e in tools))
 
 
 def load_runs(folder: Path) -> tuple[Plan, list[Run], int]:
@@ -186,6 +187,7 @@ def report(folder: Path) -> str:
         ("Input tokens, cached", lambda rs: f"{mean(rs, lambda r: r.usage['cache_read']):,.0f}"),
         ("Output tokens", lambda rs: f"{mean(rs, lambda r: r.usage['output']):,.0f}"),
         ("Replies", lambda rs: f"{mean(rs, lambda r: r.turns):.1f}"),
+        ("Repeated calls", lambda rs: f"{mean(rs, lambda r: r.repeated):.1f}"),
         ("Edits", lambda rs: f"{mean(rs, lambda r: r.edits):.1f}"),
         ("Edits with errors", lambda rs: f"{mean(rs, lambda r: r.rejected):.1f}"),
         ("Characters read", lambda rs: f"{mean(rs, lambda r: r.read_chars):,.0f}"),

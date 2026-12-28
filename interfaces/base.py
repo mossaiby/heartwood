@@ -16,6 +16,8 @@ MAX_DIAGS = 20
 MAX_LINES = 400
 STR = {"type": "string"}
 BOOL = {"type": "boolean"}
+# other names that agents use for a parameter, accepted wherever a tool has that parameter
+ALIASES = {"file": ("file_path", "filePath", "filepath", "file_name", "fileName", "filename", "path")}
 
 
 def names_of(what: str) -> dict:
@@ -41,6 +43,28 @@ def _fits(v, schema: dict) -> bool:
         props = schema.get("properties", {})
         return all(k in v for k in schema.get("required", ())) and all(k in props and _fits(x, props[k]) for k, x in v.items())
     return True
+
+
+def _own_names(args: dict, params) -> dict:
+    """The arguments with other names for a parameter replaced by its own name."""
+    own = {other: k for k, others in ALIASES.items() if k in params and k not in args for other in others if other not in params}
+    out = {}
+    for k, v in args.items():
+        k = own.get(k, k)
+        if k in out:
+            return args  # two names for one parameter: do not guess
+        out[k] = v
+    return out
+
+
+def _accept(args: dict, params: dict) -> dict:
+    """The same for the arguments of a tool, and for objects in its lists."""
+    args = _own_names(args, params)
+    for k, schema in params.items():
+        inner = schema.get("items", {}).get("properties")
+        if inner and isinstance(args.get(k), list):
+            args = {**args, k: [_own_names(x, inner) if isinstance(x, dict) else x for x in args[k]]}
+    return args
 
 
 class Interface:
@@ -99,12 +123,15 @@ class Interface:
         if not isinstance(args, dict):
             return "error: the arguments are not a valid JSON object"
         params = f.tool[1]
+        args = _accept(args, params)
+        takes = f"it takes {', '.join(f'`{k}`' + (' (optional)' if v.get('optional') else '') for k, v in params.items()) or 'none'}"
+        unknown = ", ".join(f"`{k}`" for k in args if k not in params)
         for k, schema in params.items():
             if k not in args and not schema.get("optional"):
-                return f"error: {name} needs `{k}`"
+                return f"error: {name} needs `{k}`" + (f" and has no parameter {unknown}" if unknown else "") + f"; {takes}"
+        if unknown:
+            return f"error: {name} has no parameter {unknown}; {takes}"
         for k, v in args.items():
-            if k not in params:
-                return f"error: {name} has no parameter `{k}`; it takes {', '.join(params) or 'none'}"
             if not _fits(v, params[k]):
                 return f"error: `{k}` does not have the expected form: {params[k]}"
         try:

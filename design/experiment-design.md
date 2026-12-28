@@ -209,6 +209,44 @@ Two limits of this program:
 
 T+ must get the same attention on the same practice tasks before the pilot. Otherwise only the side we hope for would be tuned.
 
+### First runs on all three program sizes
+
+The same free model (`recursive/flint-v1.1:free`, low reasoning effort), one run per task, at most 40 replies per run. All 36 medium and large runs finished, and their logs replay exactly. Prices are made up.
+
+| | T | T+ | G |
+|---|---|---|---|
+| **Solved:** small | 6 of 6 | 5 of 6 | 6 of 6 |
+| medium | 5 of 6 | 4 of 6 | 6 of 6 |
+| large | 3 of 6 | 3 of 6 | 5 of 6 |
+| **Cost per run:** small | 0.067 | 0.105 | 0.184 |
+| medium | 0.201 | 0.163 | 0.278 |
+| large | 0.277 | 0.221 | 0.380 |
+| **Replies with only malformed calls:** medium | 9% | 14% | 1% |
+| large | 29% | 27% | 2% |
+| **Runs that used all 40 replies:** medium | 2 of 6 | 3 of 6 | 2 of 6 |
+| large | 4 of 6 | 5 of 6 | 5 of 6 |
+
+**These runs cannot rank the interfaces.** Two faults of the setup distort them:
+
+- **Malformed calls, mostly to `read`, hit T and T+ far more than G.** The model often sent `file_path` or a similar name instead of `file`, and the error did not say which name was wrong. In 8 of the 9 failed runs of T and T+, at least 8 of the 40 replies were lost this way. G's lead in solved tasks may therefore come from the names of its parameters and not from the graph.
+- **The limit of 40 replies is too low for the large program.** 14 of the 18 large runs reached it, which also hides how much they would have cost.
+
+What can be said:
+
+- **G's cost did not stay flat.** From medium to large it grew by 37%, much like T (38%) and T+ (35%). The limit and the different tasks make this a weak test.
+- **G cost the most per run at every size.** Per solved task on the large program, G (0.456) and T+ (0.441) are close, but that figure depends on the success rates distorted above.
+- **The model often overlooks the best tool.** T+ and G can both rename a field everywhere with one command. Both used it on the medium program. On the large one neither did, and all three interfaces failed.
+- **Parsing took at most 0.04% of the time,** which supports H4.
+
+**Changed after these runs,** for every interface alike:
+
+- Tools with a `file` parameter also accept common other names for it, such as `file_path`. Only T and T+ have such a parameter.
+- The error for a malformed call names the wrong parameters and lists the right ones.
+- An agent that repeats a call although nothing has changed since is told so. The report counts these calls.
+- A run may take 80 replies instead of 40, and write 200,000 output tokens instead of 100,000, so that the second limit does not simply replace the first.
+
+All three sizes are run again after these changes. Runs from before and after must not be mixed.
+
 ### The same bug fix in each interface
 
 `page_count` must round up.
