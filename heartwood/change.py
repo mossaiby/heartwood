@@ -2,6 +2,8 @@
 
 A Change works on a copy that shares every definition it has not modified. The caller checks
 the result and either keeps it or drops it, so an edit is applied completely or not at all.
+It may keep a result with errors as a draft. Names that lead nowhere are looked up again by
+the next change, so that code may come before the definitions it needs.
 """
 from __future__ import annotations
 
@@ -10,7 +12,7 @@ from copy import deepcopy
 
 from .builtins import BUILTINS
 from .checker import CheckCache, check
-from .graph import Builtin, Call, Def, Diag, Local, Program, number, walk
+from .graph import Builtin, Call, Def, Diag, Let, Local, Member, MRef, Param, Program, Ref, Ty, number, walk
 from .parser import KEYWORDS, Parser, SyntaxErr, lex, resolve
 from .query import EditError, callers, locate, statement
 
@@ -63,6 +65,7 @@ class Change:
         self.p = Program(dict(p.defs), p.next_id)
         self.touched: dict[int, Def] = {}
         self.dropped: list[str] = []
+        self.lost = False  # whether a field or case was removed
         self.pending: list[tuple[str, object]] = []  # code whose names are looked up at the end
         self.code: set[int] = set()  # definitions given new code, whose handles were never shown
 
@@ -88,15 +91,51 @@ class Change:
         if (module, test, name) in self.p.index():
             raise EditError(f"{module} already has a definition named `{name}`")
 
-    def finish(self, cache: CheckCache) -> tuple[list[Diag], CheckCache]:
-        """Look up names in new code and check. Returns the messages and the cache to keep."""
+    def finish(self, cache: CheckCache, broken: set[int] = frozenset()) -> tuple[list[Diag], CheckCache]:
+        """Look up names in new code and check. Returns the messages and the cache to keep.
+        `broken` holds the definitions that had errors before this change."""
         index = self.p.index()
+        for did in list(self.p.defs) if self.dropped or self.lost else [i for i in broken if i in self.p.defs]:
+            self.relink(did)
         for module, x in self.pending:
             resolve(self.p, module, x, index)
         for d in self.touched.values():
             number(d)
         trial = CheckCache(dict(cache.clean))
         return check(self.p, trial, copy=True), trial
+
+    def relink(self, did: int) -> None:
+        """Have the names in a definition that lead nowhere looked up again."""
+        def gone(t: Ty | None) -> bool:
+            return t is not None and (t.k in ("Name", "Bad") or t.k == "Ref" and t.ref not in self.p.defs or any(map(gone, t.args)))
+
+        def forget(t: Ty | None) -> Ty | None:
+            if t is None or not gone(t):
+                return t
+            return Ty(t.k, tuple(map(forget, t.args)), t.ref, t.name) if t.args else Ty("Name", name=t.name)
+
+        def loose(n) -> bool:
+            return (isinstance(n, Ref) and n.id not in self.p.defs or isinstance(n, MRef) and not self.p.member(n.mid)
+                    or isinstance(n, (Let, Param)) and gone(n.ty) or isinstance(n, Member) and any(map(gone, n.tys))
+                    or isinstance(n, Def) and (gone(n.ret) or gone(n.ty)))
+
+        if not any(loose(n) for n in walk(self.p.defs[did])):
+            return
+        if did not in self.touched:  # the content stays the same, so the revision does too
+            self.p.defs[did] = deepcopy(self.p.defs[did])
+        d = self.p.defs[did]
+        for n in walk(d):
+            if isinstance(n, Ref) and n.id not in self.p.defs:
+                n.id = 0
+            elif isinstance(n, MRef) and not self.p.member(n.mid):
+                n.mid = ""
+            elif isinstance(n, (Let, Param)):
+                n.ty = forget(n.ty)
+            elif isinstance(n, Member):
+                n.tys = [forget(t) for t in n.tys]
+            elif isinstance(n, Def):
+                n.ret, n.ty = forget(n.ret), forget(n.ty)
+        self.pending.append((d.module, d))
 
     # -- definitions
     def add(self, module: str, d: Def) -> Def:
@@ -117,6 +156,7 @@ class Change:
         if new.kind != d.kind or new.name != d.name:
             raise EditError(f"this must still define {d.kind} {d.name}; use rename for a new name")
         ids = {m.name: m.id for m in d.members}
+        self.lost |= not set(ids) <= {m.name for m in new.members}
         for m in new.members:
             m.id = ids.pop(m.name, "")
             if not m.id:
@@ -170,6 +210,7 @@ class Change:
             raise EditError("name a field or case, as in orders.Order.id")
         d = self.own(d.id)
         d.members = [m for m in d.members if m.id != member.id]
+        self.lost = True
         self.code.add(d.id)
 
     # -- statements

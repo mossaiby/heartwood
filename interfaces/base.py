@@ -5,6 +5,8 @@ model, sends each tool call to `call()`, and returns the resulting text.
 """
 from __future__ import annotations
 
+import json
+import re
 import time
 from collections import defaultdict
 from contextlib import contextmanager
@@ -32,17 +34,58 @@ def tool(desc: str, **params: dict):
     return mark
 
 
-def _fits(v, schema: dict) -> bool:
-    kinds = {"string": str, "boolean": bool, "array": list, "object": dict}
+KINDS = {"string": (str, "a text"), "boolean": (bool, "true or false"), "array": (list, "a list"), "object": (dict, "an object")}
+
+
+def _misfit(v, schema: dict, what: str) -> str:
+    """What is wrong with a value, or nothing if it has the form that the schema asks for."""
     kind = schema.get("type")
-    if kind and not isinstance(v, kinds[kind]):
-        return False
+    if kind and not isinstance(v, KINDS[kind][0]):
+        return f"{what} must be {KINDS[kind][1]}"
     if kind == "array" and "items" in schema:
-        return all(_fits(x, schema["items"]) for x in v)
+        return next((w for i, x in enumerate(v, 1) if (w := _misfit(x, schema["items"], f"item {i} of {what}"))), "")
     if kind == "object":
         props = schema.get("properties", {})
-        return all(k in v for k in schema.get("required", ())) and all(k in props and _fits(x, props[k]) for k, x in v.items())
-    return True
+        for k in schema.get("required", ()):
+            if k not in v:
+                return f"{what} needs `{k}`"
+        for k, x in v.items():
+            if k not in props:
+                return f"{what} has no `{k}`; it takes {', '.join(f'`{p}`' for p in props)}"
+            if w := _misfit(x, props[k], f"`{k}` in {what}"):
+                return w
+    return ""
+
+
+def _bad_json(text: str) -> str:
+    """Why a text is not JSON. Agents often lose count of brackets, so say where one is missing."""
+    opened: list[str] = []
+    comma = 0  # where the last comma was
+    for m in re.finditer(r'"(?:[^"\\]|\\.)*"|[][{}:,]', text):
+        c, at = m[0], m.start()
+        if c in ("[", "{"):
+            opened.append(c)
+        elif c == ",":
+            comma = at
+        elif c == ":" and opened and opened[-1] == "[":
+            return f"a `]` is missing before {_near(text, comma)}"
+        elif c in ("]", "}"):
+            if not opened:
+                return f"there is one `{c}` too many at the end of {_near(text, max(0, at - 40), 41)}"
+            if (opened[-1] == "[") != (c == "]"):
+                return f"a `{']' if c == '}' else '}'}` is missing before {_near(text, at)}"
+            opened.pop()
+    if opened:
+        return "the end is missing: " + "".join("]" if x == "[" else "}" for x in reversed(opened))
+    try:
+        json.loads(text)
+    except ValueError as e:
+        return f"{e.msg} at {_near(text, e.pos)}" if isinstance(e, json.JSONDecodeError) else str(e)
+    return ""
+
+
+def _near(text: str, at: int, size: int = 40) -> str:
+    return "`" + text[at:at + size].replace("\n", " ") + "`" + (f", after `{text[max(0, at - 40):at]}`" if size == 40 and at else "")
 
 
 def _own_names(args: dict, params) -> dict:
@@ -58,12 +101,16 @@ def _own_names(args: dict, params) -> dict:
 
 
 def _accept(args: dict, params: dict) -> dict:
-    """The same for the arguments of a tool, and for objects in its lists."""
+    """The same for the arguments of a tool, and for objects in its lists. What such objects need
+    may also be given once, next to the list: `replace(file=..., edits=[...])`."""
     args = _own_names(args, params)
     for k, schema in params.items():
         inner = schema.get("items", {}).get("properties")
         if inner and isinstance(args.get(k), list):
-            args = {**args, k: [_own_names(x, inner) if isinstance(x, dict) else x for x in args[k]]}
+            args = _own_names(args, {**inner, **params})
+            shared = {x: v for x, v in args.items() if x in ALIASES and x in inner and x not in params}
+            args = {x: v for x, v in args.items() if x not in shared}
+            args[k] = [{**shared, **_own_names(x, inner)} if isinstance(x, dict) else x for x in args[k]]
     return args
 
 
@@ -90,7 +137,7 @@ class Interface:
     program: Program | None  # the last program that could be read
 
     def diags(self) -> list[Diag]:
-        """Current messages. Always empty of errors where invalid edits are refused."""
+        """Current messages. The program is a draft while they include errors."""
         raise NotImplementedError
 
     def files(self) -> dict[str, str]:
@@ -132,8 +179,12 @@ class Interface:
         if unknown:
             return f"error: {name} has no parameter {unknown}; {takes}"
         for k, v in args.items():
-            if not _fits(v, params[k]):
-                return f"error: `{k}` does not have the expected form: {params[k]}"
+            if isinstance(v, str) and params[k].get("type") in ("array", "object"):
+                if why := _bad_json(v):
+                    return f"error: `{k}` is not valid JSON: {why}"
+                args = {**args, k: json.loads(v)}  # a list sent as text
+            if why := _misfit(args[k], params[k], f"`{k}`"):
+                return f"error: {why}"
         try:
             return f(self, **args)
         except EditError as e:

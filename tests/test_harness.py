@@ -113,7 +113,7 @@ class Loop(unittest.TestCase):
         ])
         out = [e["output"] for e in events if e["event"] == "tool"]
         self.assertIn("there is no tool", out[0])
-        self.assertIn("expected form", out[1])
+        self.assertIn("`file` must be a text", out[1])
         self.assertIn("fn total", out[2])
         self.assertEqual((end["solved"], end["ended"], end["turns"]), (True, "done", 4))
 

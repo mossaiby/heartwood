@@ -47,8 +47,9 @@ d1@r2 paging.page_count
 0 errors
 ```
 
-An edit names the revision it was based on, so stale edits are refused. An edit that would break the
-program is refused as a whole, with the reason. References use IDs, so a rename changes one record.
+An edit names the revision it was based on, so stale edits are refused. An edit that leaves
+errors is kept as a draft, with a list of what is left to fix. References use IDs, so a rename
+changes one record.
 
 ## Try it
 

@@ -399,9 +399,9 @@ class JsonTree(GraphBase):
     guide = """The program is a graph of definitions, read and written as JSON trees. Name things as
 module.name (`orders.total`), module.Type.member (`orders.Order.id`), or by ID (`d14`).
 `put` creates definitions, or replaces existing ones completely; `base` is then the revision you
-saw. All of them are applied together, and only if the result has no errors. So put changes that
-depend on each other in one call. For work you cannot finish yet, use ["hole","todo"]; the
-finished program must have none.
+saw. All of them are applied together, or none if one cannot be read. If the result has errors, it
+is kept as a draft, and the reply lists them: fix them with further calls, step by step. For work
+you cannot finish yet, use ["hole","todo"]. The finished program must have no errors and no holes.
 
 Definitions: ["fn",NAME,[[PARAMETER,TYPE]...],RESULT_TYPE,STATEMENTS] (Unit if there is no result),
   ["record",NAME,[[FIELD,TYPE]...]], ["enum",NAME,[[CASE,TYPES...]...]], ["const",NAME,TYPE,VALUE],

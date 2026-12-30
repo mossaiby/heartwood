@@ -152,7 +152,7 @@ Rules:
 ### Settled while building the interfaces
 
 - **T+ is meant to be a strong rival.** It edits several files in one call, its refactoring tools rewrite only the definitions that change, and its queries still answer from the last readable version after a syntax error.
-- **G and J refuse invalid edits; T and T+ accept them and report the errors.** The messages are the same.
+- **G and J refuse an edit that cannot be read or carried out, and keep one that leaves errors as a draft.** T and T+ accept both and report the errors. The messages are the same. (At first G and J refused every edit that left errors. A small model could not get everything right in one script, and sent the same refused edit again and again.)
 - **G has two more edits than first planned:** `signature` changes a signature without touching callers, and `define` replaces a whole definition, such as an enum.
 - **G and J allow several changes in one call,** applied together. Names in new code are looked up after all of them.
 - **Every reply in the manuals is produced by running the example,** so a manual cannot be wrong about its tools. Each manual has two worked examples and stays below 6,000 characters (about 1,500 tokens). The description of the language is separate and the same for all four.
@@ -245,7 +245,87 @@ What can be said:
 - An agent that repeats a call although nothing has changed since is told so. The report counts these calls.
 - A run may take 80 replies instead of 40, and write 200,000 output tokens instead of 100,000, so that the second limit does not simply replace the first.
 
-All three sizes are run again after these changes. Runs from before and after must not be mixed.
+Runs from before and after these changes must not be mixed. A new start with the same model showed that names were only part of the problem: it also wrapped its arguments in other objects and leaked parts of its own call format, mostly through T. The rest of the experiment therefore uses another model.
+
+### The same runs with a more reliable model
+
+`qwen3.8:27b` (4-bit, low reasoning effort, context limited to 65,536 tokens), run locally. Again one run per task on all three practice sets, 54 runs. All were solved and all logs replay exactly. No run reached a limit, the largest context was 31,000 tokens, and at most 3% of replies were lost to malformed calls.
+
+| Per run, on average | T | T+ | G |
+|---|---|---|---|
+| **Cost (made-up prices):** small | **0.0107** | 0.0115 | 0.0151 |
+| medium | 0.0243 | **0.0208** | 0.0220 |
+| large | 0.0479 | 0.0441 | **0.0275** |
+| **Growth of cost, small to large** | 4.5 times | 3.8 times | 1.8 times |
+| **Characters read:** small | 3,522 | 2,940 | 2,266 |
+| large | 23,619 | 14,220 | 7,859 |
+| **Model time in seconds, without waiting to retry:** small | 42 | 45 | 65 |
+| large | 198 | 195 | 126 |
+
+- **G's cost grew the least,** as the graph idea predicts. The program grew 80 times. G cost the most on the small one and the least on the large one.
+- **Against T, the lead on the large program is clear:** G was cheaper on all six tasks, by 43% on average.
+- **Against T+, it is not.** G was cheaper on five of six tasks and by 38% on average, but most of that comes from one costly T+ run (new function). Without that task the gap is 8%. On the four tasks of types 3 to 6 it is 12% (95% interval 2% to 23%), and the decision rule asks for 20%.
+- **The semantic tools explain much of the gain over T.** The rename on the large program cost 0.0655 with T, 0.0048 with T+ and 0.0033 with G.
+- **Success says nothing here,** because every run was solved. Harder tasks are needed to compare it.
+- **Parsing took at most 0.26% of the time,** which still supports H4, but its share grows with the program.
+
+This is one run per task on practice tasks that were used to tune the interfaces, mostly G. The growth also compares different tasks at each size. It is a reason to go on, not a result.
+
+### Five more runs per task: the large program
+
+The same model, code, tasks and settings, 90 new runs. **G's lead over T+ did not hold.**
+
+| Per run, on average | T | T+ | G |
+|---|---|---|---|
+| Solved | 29 of 30 | 30 of 30 | 30 of 30 |
+| Cost (made-up prices) | 0.0521 | **0.0288** | 0.0410 |
+| Characters read | 23,372 | 11,416 | **7,688** |
+| Replies | 11.8 | **9.3** | 12.5 |
+| Edits with errors | 0.9 | **0.2** | 1.4 |
+| Model time in seconds, without waiting to retry | 192 | **113** | 190 |
+
+- **T+ was cheaper than G on five of six tasks,** and by 30% on average. On the four tasks of types 3 to 6, G cost 25% more per solved task (95% interval 17% to 38%). G was cheaper only on the new function.
+- **The first run misled us** through one T+ run that cost almost three times as much as the most expensive later run of that task.
+- **G still read the least, but lost the gain when writing.** 29 of its 42 refused edits failed only because an operation in the script was indented, and the error did not say so. This is a fault of our script format, but it occurred in only 4 of the 30 runs and does not explain the whole gap: with the median cost of each task, which such runs hardly affect, G still costs 33% more than T+.
+- **Against T,** G saved 21% per run on average, but it was cheaper on only three of six tasks.
+
+**Changed after these runs:**
+
+- G reads an operation in a script wherever it starts, and code that is not indented. The old rule, that operations start in the first column, refused 45 of 301 logged scripts whose meaning was clear. The other scripts are read as before.
+- T and T+ accept a file named once for all edits of a `replace`, which they refused before.
+
+The medium and small sets with the old version were stopped early and are not reported.
+
+### After the fix: all three sizes, five runs per task
+
+The same model and settings, 270 new runs, all on the machine that runs the model. None broke down or reached a limit, and all logs replay exactly.
+
+| Per run, on average | T | T+ | G |
+|---|---|---|---|
+| **Cost (made-up prices):** small | 0.0107 | **0.0105** | 0.0132 |
+| medium | 0.0263 | **0.0194** | 0.0223 |
+| large | 0.0562 | 0.0316 | **0.0313** |
+| **Growth of cost, small to large** | 5.3 times | 3.0 times | 2.4 times |
+| **Solved:** small | 30 of 30 | 30 of 30 | 30 of 30 |
+| medium | 30 of 30 | 30 of 30 | 29 of 30 |
+| large | 30 of 30 | 30 of 30 | 29 of 30 |
+| **Characters read:** large | 24,015 | 12,230 | 7,933 |
+| **Model time in seconds:** large | 187 | 113 | 133 |
+
+Cost of G as a share of the others, with 95% intervals from resampling the runs of each task (so they hold for these six tasks only):
+
+| | Small | Medium | Large |
+|---|---|---|---|
+| G / T | 1.24 (1.04 to 1.47) | 0.85 (0.71 to 1.01) | 0.56 (0.46 to 0.67) |
+| G / T+ | 1.26 (1.08 to 1.47) | 1.15 (0.94 to 1.41) | 0.99 (0.84 to 1.18) |
+
+- **G and T+ cost the same on the large program.** On its four tasks of types 3 to 6, G cost 5% more per solved task (95% interval 0% to 14% more). The decision rule asks for 20% less.
+- **G gets better with size, relative to both.** This is what the graph idea predicts, but the tasks differ between sizes, and nothing here shows that the trend goes on beyond 12,000 lines.
+- **G clearly beats T on the large program,** and so does T+.
+- **The script format mattered more than expected.** On the large program, refused edits of G fell from 1.4 per run to almost none, and its cost from 0.0410 to 0.0313, while T+ went from 0.0288 to 0.0316. Part of such a change is chance.
+- **G's two failures were wrong code,** one in the padding of a printed line and one in grouping digits. They are too few to compare reliability.
+- **G was 18% slower than T+** on the large program although it cost the same, because it wrote more output.
+- **Parsing took at most 0.47% of the time.**
 
 ### The same bug fix in each interface
 

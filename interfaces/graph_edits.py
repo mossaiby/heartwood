@@ -15,7 +15,7 @@ from .base import STR, Interface, names_of, tool
 NAME = {**STR, "description": "module.name, module.Type.member, or an ID such as d14"}
 SHOWN_AFTER_EDIT = 30  # lines; longer definitions are not repeated in full after an edit
 _TARGET = r'(\w+\."[^"]*"(?:@r\d+)?|\S+)'
-# Operations start in the first column, so code (which is indented or on the same line) is never taken for one.
+# No line of valid code looks like one of these, except as said at LIKE_CODE. So operations may be indented.
 OPS = [(k, re.compile(r)) for k, r in {
     "edit": rf"edit {_TARGET}\s*$",
     "add": r"add (\w+):(.*)$",
@@ -37,6 +37,9 @@ OPS = [(k, re.compile(r)) for k, r in {
     "drop": rf"drop {_TARGET}\s*$",
 }.items()]
 TAKES_CODE = {"add", "replace", "insert", "insert_edge", "body", "signature", "define"}
+LIKE_CODE = {"body", "signature", "define"}  # `body: Str` can also be a field, inside the code of another operation
+WORDS = ("edit", "add", "replace", "insert", "delete", "body", "signature", "define", "rename", "move", "param", "member",
+         "effects", "doc", "drop")
 _MARK = re.compile(r"^(\s*)\x00(\d+)\x00")
 
 
@@ -65,7 +68,8 @@ class HandlePrinter(Printer):
 
 
 class GraphBase(Interface):
-    """A program that only ever changes from one valid state to another."""
+    """A program that starts valid. An edit that cannot be read or carried out changes nothing.
+    One that leaves errors is kept as a draft, to be finished by further edits."""
     by = "graph"
 
     def __init__(self, files: dict[str, str]):
@@ -85,18 +89,16 @@ class GraphBase(Interface):
         return self.messages
 
     def apply(self, act) -> str:
-        """Try a change on a copy; keep it only if it causes no errors."""
+        """Try a change on a copy, and keep it if it can be carried out."""
         c = Change(self.program)
         with self.timed("parse"):
             act(c)
         with self.timed("check"):
-            diags, cache = c.finish(self.cache)
-        if any(d.is_error for d in diags):
-            self.trial = c
-            raise EditError("rejected, nothing was changed\n" + self.report(diags, c.p))
+            diags, cache = c.finish(self.cache, {d.def_id for d in self.messages if d.is_error})
         self.program, self.cache, self.messages = c.p, cache, diags
         # finish() may have replaced definitions by checked copies
-        return self.accepted(c, [c.p.defs[i] for i in c.touched if i in c.p.defs]) + self.report(diags, c.p)
+        draft = "this is a draft; fix these errors with further edits:\n" if any(d.is_error for d in diags) else ""
+        return self.accepted(c, [c.p.defs[i] for i in c.touched if i in c.p.defs]) + draft + self.report(diags, c.p)
 
     def accepted(self, c: Change, changed: list) -> str:
         raise NotImplementedError
@@ -141,10 +143,11 @@ class Graph(GraphBase):
 revision (`d14@r3`), and each statement has a handle (`s2`), shown on the left by `show`.
 Name things as module.name (`orders.total`), module.Type.member (`orders.Order.id`), or by ID.
 `show` also takes the name of a module, and shows all of it.
-Use `edit` to change the program with a script. All its operations are applied together, and only
-if the result has no errors. So put changes that depend on each other in one script. For work
-you cannot finish yet, use a hole such as `?todo`; the finished program must have none.
-Operations start in the first column. Code follows on the same line, or on the next lines, indented.
+Use `edit` to change the program with a script. All its operations are applied together, or none
+if one of them cannot be read or carried out. If the result has errors, it is kept as a draft, and
+the reply lists them: fix them with further edits, step by step. For work you cannot finish yet,
+use a hole such as `?todo`. The finished program must have no errors and no holes.
+Each operation starts on a new line. Code follows on the same line, or on the next lines, indented.
 
 edit d14@r3                      choose what the next lines change, and the revision you saw
 replace s2: CODE                 also `replace s2..s4: CODE`, for neighbours in one block
@@ -257,21 +260,27 @@ it is now, with new revisions and handles, so there is no need to show it again.
     def read_script(script: str) -> list[tuple[str, list[str], str]]:
         """(operation, arguments, code) for each operation."""
         ops: list[tuple[str, list, list]] = []
+        column = 0  # where the last operation started
         for n, raw in enumerate(script.replace("\r\n", "\n").split("\n"), 1):
-            found = next(((k, m) for k, r in OPS if (m := r.match(raw))), None)
+            line = raw.lstrip()
+            at = len(raw) - len(line)
+            in_code = bool(ops) and ops[-1][0] in TAKES_CODE
+            found = next(((k, m) for k, r in OPS if (m := r.match(line))), None)
+            if found and found[0] in LIKE_CODE and in_code and at not in (0, column):
+                found = None
+            word = line.split()[0].rstrip(":") if line else ""
             if found:
                 k, m = found
+                column = at
                 args = [x for x in m.groups()]
                 code = [args.pop()] if k in TAKES_CODE else []
                 ops.append((k, args, code))
-            elif ops and ops[-1][0] in TAKES_CODE and (raw[:1] in (" ", "\t", "}", "/", "") or ops[-1][0] in ("add", "define")):
+            elif in_code and (at or word not in WORDS or ops[-1][0] in ("add", "define")):
                 ops[-1][2].append(raw)
-            elif raw.strip():
-                near = next((r for r in ("edit", "add", "replace", "insert", "delete", "body", "signature", "define", "rename",
-                                         "move", "param", "member", "effects", "doc", "drop") if raw.split()[0].rstrip(":") == r), None)
+            elif line:
                 raise EditError(f"script line {n}: " + (
-                    f"this is not a valid form of `{near}`" if near else "expected an operation; indent code that continues one")
-                    + f": {raw.strip()[:80]}")
+                    f"this is not a valid form of `{word}`" if word in WORDS else "expected an operation")
+                    + f": {line.strip()[:80]}")
         if not ops:
             raise EditError("the script is empty")
         return [(k, a, "\n".join(c)) for k, a, c in ops]

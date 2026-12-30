@@ -210,14 +210,32 @@ class Manuals(unittest.TestCase):
             s = cls(SAMPLE)
             self.assertIn("there is no tool", s.call("nope", {}))
             self.assertIn("has no parameter", s.call("test", {"x": 1}))
-            self.assertIn("expected form", s.call("test", {"match": 1}))
+            self.assertEqual(s.call("test", {"match": 1}), "error: `match` must be a text")
         self.assertIn("needs `edits`", Text(SAMPLE).call("replace", {}))
         s = Text(SAMPLE)
         self.assertEqual(s.call("read", {"text": "x"}),
                          "error: read needs `file` and has no parameter `text`; it takes `file`, `first` (optional), `last` (optional)")
         self.assertIn("read has no parameter `file_text`;", s.call("read", {"file": "view.hw", "file_text": ""}))
-        self.assertIn("expected form", Text(SAMPLE).call("replace", {"edits": [{"file": "a"}]}))
+        for edit, why in [({"file": "a", "new": ""}, "item 1 of `edits` needs `old`"), ("x", "item 1 of `edits` must be an object"),
+                          ({"file": "a", "old": "", "new": 1}, "`new` in item 1 of `edits` must be a text"),
+                          ({"file": "a", "old": "", "new": "", "line": 1}, "item 1 of `edits` has no `line`; it takes `file`")]:
+            self.assertIn(why, Text(SAMPLE).call("replace", {"edits": [edit]}))
 
+
+    def test_lists_sent_as_text(self):
+        import json
+        for cls in INTERFACES.values():
+            if "sig" in cls._methods():
+                right = cls(SAMPLE).call("sig", {"names": ["paging.page_count"]})
+                self.assertEqual(cls(SAMPLE).call("sig", {"names": '["paging.page_count"]'}), right)
+        tree = json.dumps([{"module": "view", "def": ["const", "A", "Int", 1]}])
+        put = lambda x: INTERFACES["J"](SAMPLE).call("put", {"definitions": x})
+        self.assertIn("0 errors", put(tree))
+        for bad, why in [(tree.replace("1]", "1"), "a `]` is missing before `}]`"), (tree[:-1], "the end is missing: ]"),
+                         ('[{"def": ["const", "A", "Int", 1, "module": "view"}]', 'a `]` is missing before `, "module": "view"}]`'),
+                         (tree + "]", "one `]` too many"), ("[1 2]", "is not valid JSON"), ('["a]", "b"', "the end is missing: ]"),
+                         ("", "is not valid JSON"), ("3", "`definitions` must be a list")]:
+            self.assertIn(why, put(bad), bad)
 
     def test_other_names_for_the_file(self):
         for cls in (c for c in INTERFACES.values() if issubclass(c, Text)):
@@ -233,7 +251,64 @@ class Manuals(unittest.TestCase):
             self.assertFalse(out.startswith("error"), out)
 
 
+class ScriptLayout(unittest.TestCase):
+    """How an edit script is laid out must not matter as long as its meaning is clear."""
+    FILES = {"a": "record Mail {\n  to: Str,\n  body: Str,\n}\n\n"
+                  "fn mail(to: Str) -> Mail {\n  let x = to\n  return Mail { to: x, body: \"\" }\n}\n"}
+
+    def result(self, script):
+        g = Graph(self.FILES)
+        out = g.call("edit", {"script": script})
+        self.assertTrue(out.startswith("applied"), out)
+        return g.files()
+
+    def test_indented_operations(self):
+        flat = ("add a:\n  const N: Int = 1\nedit a.mail@r1\ninsert after s1: let y = x\n"
+                "replace s2:\n  let z = y\n  return Mail { to: z, body: str(N) }\ndoc a.mail \"A mail.\"")
+        want = self.result(flat)
+        self.assertIn("let z = y", want["a"])
+        for a, b in [("\ninsert", "\n  insert"), ("\nreplace", "\n  replace"), ("\n", "\n  "), ("\n", "\n\t")]:
+            self.assertEqual(self.result("  " + flat.replace(a, b)), want)
+
+    def test_signature_and_body_under_edit(self):
+        flat = "edit a.mail@r1\nsignature: fn mail(who: Str) -> Mail\nbody:\n    return Mail { to: who, body: \"\" }"
+        want = self.result(flat)
+        self.assertEqual(self.result(flat.replace("\nsig", "\n  sig").replace("\nbody", "\n  body")), want)
+
+    def test_a_field_is_not_an_operation(self):
+        code = "return Mail {\n    to: to,\n    body: \"hello\",\n  }"
+        for start in ("body:\n  ", "  body:\n  ", "replace s1..s2:\n  ", "replace s1..s2: "):
+            self.assertIn('body: "hello"', self.result("edit a.mail@r1\n" + start + code)["a"])
+        self.assertIn("signature: Str", self.result(
+            "add a:\n  record Letter {\n    body: Str,\n    signature: Str,\n  }")["a"])
+
+    def test_code_that_is_not_indented(self):
+        self.assertIn("let z = to", self.result("edit a.mail@r1\nreplace s1:\nlet z = to\nlet x = z")["a"])
+
+    def test_wrong_operations_are_still_named(self):
+        g = Graph(self.FILES)
+        self.assertIn("not a valid form of `replace`", g.call("edit", {"script": "edit a.mail@r1\n  replace 2: x"}))
+        self.assertIn("not a valid form of `delete`", g.call("edit", {"script": "edit a.mail@r1\nreplace s1: let x = to\ndelete x"}))
+        self.assertIn("expected an operation", g.call("edit", {"script": "nonsense"}))
+        self.assertEqual(g.files(), Graph(self.FILES).files())
+
+
 class TextTools(unittest.TestCase):
+    def test_one_file_for_all_edits(self):
+        edits = [{"old": "page: Int", "new": "p: Int"}, {"old": "str(page)", "new": "str(p)"}]
+        want = Text(SAMPLE)
+        want.call("replace", {"edits": [{**e, "file": "view.hw"} for e in edits]})
+        self.assertNotEqual(want.files(), SAMPLE)
+        for cls in (c for c in INTERFACES.values() if issubclass(c, Text)):
+            for name in ("file", "file_path"):
+                s = cls(SAMPLE)
+                self.assertFalse(s.call("replace", {name: "view.hw", "edits": edits}).startswith("error"))
+                self.assertEqual(s.files(), want.files())
+            # a file given with the edit itself comes first
+            s = cls(SAMPLE)
+            s.call("replace", {"file": "orders.hw", "edits": [{**e, "file": "view.hw"} for e in edits]})
+            self.assertEqual(s.files(), want.files())
+
     def test_edits_are_applied_together(self):
         s = Text(SAMPLE)
         out = s.call("replace", {"edits": [{"file": "view.hw", "old": "page: Int", "new": "p: Int"},
@@ -298,10 +373,10 @@ class GraphTools(unittest.TestCase):
         edit = lambda script: g.call("edit", {"script": script})
         before = {m.name: m.id for m in g.program.index()["orders", False, "Payment"].members}
         self.assertIn("missing cases: Voucher", edit("member add orders.Payment Voucher(Str)"))
-        self.assertIn("orders.Payment (enum) has no statements; use `member add`", edit("edit orders.Payment@r1\nreplace s1: Cash"))
-        out = edit("member add orders.Payment Voucher(Str)\nedit orders.describe@r1\nbody: return \"?\"")
+        self.assertIn("orders.Payment (enum) has no statements; use `member add`", edit("edit orders.Payment@r2\nreplace s1: Cash"))
+        self.assertIn("  Voucher(Str),", g.call("show", {"names": ["orders.Payment"]}))
+        out = edit("edit orders.describe@r1\nbody: return \"?\"")
         self.assertTrue(out.endswith("0 errors"), out)
-        self.assertIn("  Voucher(Str),", out)
         after = {m.name: m.id for m in g.program.index()["orders", False, "Payment"].members}
         self.assertEqual({k: v for k, v in after.items() if k != "Voucher"}, before)
         self.assertNotIn(after["Voucher"], before.values())
@@ -325,13 +400,49 @@ class GraphTools(unittest.TestCase):
     def edit(self, s, script):
         return s.call("edit", {"script": script})
 
-    def test_rejected_edits_leave_no_trace(self):
+    def test_drafts_are_kept(self):
         for script, part in [
             ("edit d1@r1\nreplace s2: return x", "unknown name `x`"),
             ("rename view.label tag\nedit d1@r1\ndelete s2", "can reach its end"),
             ("drop view.label", "unknown function `label`"),
             ("add new: fn f() {}\nedit d1@r1\nbody: return nope()", "unknown function"),
             ("param remove view.label page", "unknown name `page`"),
+            ("effects paging.page_count { Magic }", "the effects are"),
+        ]:
+            with self.subTest(script):
+                s = Graph(SAMPLE)
+                out = self.edit(s, script)
+                self.assertTrue(out.startswith("applied"), out)
+                self.assertIn("this is a draft; fix these errors", out)
+                self.assertIn(part, out)
+                self.assertNotEqual(s.files(), SAMPLE)
+                self.assertIn("fix the errors before running tests", s.call("test", {}))
+
+    def test_a_draft_is_finished_step_by_step(self):
+        s = Graph({"m": "enum Pay { Cash, Card(Str) }\n\nfn show(p: Pay) -> Str {\n  return match p {\n    Cash => \"cash\"\n    Card(n) => n\n  }\n}\n"})
+        self.assertIn("missing cases: Voucher", self.edit(s, "member add m.Pay Voucher(Str)"))
+        out = self.edit(s, 'edit m.show@r1\nbody: return match p { Cash => "cash", Card(n) => n, Voucher(c) => fee(c) }')
+        self.assertIn("unknown function `fee`", out)
+        self.assertIn("1 errors", out)
+        # the function that was missing is found although `show` is not edited again
+        out = self.edit(s, "add m: fn fee(c: Str) -> Str { return upper(c) }")
+        self.assertTrue(out.endswith("0 errors"), out)
+        self.assertNotIn("draft", out)
+        self.assertIn("d2@r2", s.call("show", {"names": ["m.show"]}))
+
+    def test_what_was_dropped_can_come_back(self):
+        s = Graph(SAMPLE)
+        code = s.call("show", {"names": ["view.label"]})
+        self.assertIn("unknown function", self.edit(s, "drop view.label"))
+        self.assertTrue(self.edit(s, "add view: fn label(page: Int, pages: Int) -> Str { return str(page) }").endswith("0 errors"), code)
+        # and within one script, for functions, types and fields
+        s = Graph({"m": "record P { x: Int }\n\nfn f(p: P) -> List<P> {\n  let q: P = p\n  return [P { x: q.x }]\n}\n"})
+        self.assertTrue(self.edit(s, "drop m.P\nadd m: record P { x: Int }").endswith("0 errors"))
+        self.assertIn("E_", self.edit(s, "member remove m.P.x"))
+        self.assertTrue(self.edit(s, "member add m.P x: Int").endswith("0 errors"))
+
+    def test_refused_edits_leave_no_trace(self):
+        for script, part in [
             ("signature: fn x()", "needs an `edit"),
             ("edit d1\ndelete s1", "say which revision"),
             ("edit d1@r7\ndelete s1", "stale"),
@@ -344,7 +455,6 @@ class GraphTools(unittest.TestCase):
             ("param add view.label n: Int = page", "cannot use local names"),
             ("add paging: fn page_count() {}", "already has"),
             ("rename paging.page_count", "not a valid form of `rename`"),
-            ("effects paging.page_count { Magic }", "the effects are"),
         ]:
             with self.subTest(script):
                 s = Graph(SAMPLE)
@@ -384,7 +494,7 @@ move view.first paging
         self.assertIn("return view.label(1, page_count(rows, 25))", text["paging"])
         self.assertNotIn("first", text["view"])
         self.assertIn("1 passed", s.call("test", {}))
-        self.assertTrue(self.edit(s, "effects view.label { Out }\nparam add view.label x: Int = 1").startswith("error"))
+        self.assertIn("this is a draft", self.edit(Graph(s.files()), "effects view.label { Out }\nparam add view.label x: Int = 1"))
         out = self.edit(s, "param add view.label x: Int = 1 + 1")
         self.assertIn("also changed: ", out)
         self.assertIn("view.label(1, page_count(rows, 25), 1 + 1)", s.files()["paging"])
@@ -452,6 +562,51 @@ class JsonTools(unittest.TestCase):
 
 class Random_(unittest.TestCase):
     """Properties over random programs. Each is split into PARTS tests that can run at once."""
+
+    def drafts(self, part):
+        """A draft reports the errors that its text has when it is read anew, and undoing what
+        broke the program makes it valid again."""
+        from collections import Counter
+        from heartwood.graph import Program
+        def errors(p: Program, diags):
+            return Counter((d.code, p.defs[d.def_id].qname) for d in diags if d.is_error)
+        broken = 0
+        for seed in range(part, 120, PARTS):
+            r = Random(seed)
+            g = Graph(to_text(Gen(seed).program()))
+            start = g.files()
+            for step in range(5):
+                d = r.choice(list(g.program.defs.values()))
+                k = r.choice(["drop", "member", "body", "back", "rename", "add"])
+                now = g.files()
+                if k == "drop":
+                    script = f"drop d{d.id}"
+                elif k == "member" and d.members:
+                    script = f"member remove {d.qname}.{r.choice(d.members).name}"
+                elif k == "body" and d.kind == "fn":
+                    script = f"edit d{d.id}@r{d.rev}\ninsert start: let zz{step}: Later = later{step % 2}(1)"
+                elif k == "add":
+                    script = f"add {d.module}:\nfn later{step % 2}(x: Int) -> Int {{ return x }}"
+                elif k == "rename" and d.kind != "test":
+                    script = f"rename d{d.id} {'z' if d.kind == 'fn' else 'Z'}{step}"
+                elif k == "back":  # everything that was dropped, as it was at the start
+                    q, _ = load_text(start)
+                    names = {x.key for x in g.program.defs.values()}
+                    lost = [x for x in q.defs.values() if x.key not in names]
+                    from heartwood.printer import print_def
+                    script = "\n".join(f"add {x.module}:\n{print_def(q, x)}" for x in lost)
+                else:
+                    continue
+                out = g.call("edit", {"script": script})
+                if out.startswith("error"):
+                    self.assertEqual(g.files(), now, (seed, step, out))
+                    continue
+                p, diags = load_text(g.files())
+                self.assertIsNotNone(p, (seed, step, script, diags[:2]))
+                want = errors(p, check(p))
+                self.assertEqual(errors(g.program, g.messages), want, (seed, step, script))
+                broken += bool(want)
+        self.assertGreater(broken, 5)
 
     def json_round_trip(self, part):
         for seed in range(part, 200, PARTS):
@@ -529,6 +684,11 @@ class Random_(unittest.TestCase):
                     a = {"name": d.qname, "new": new}
                     calls = ("rename", a, f"rename {d.qname} {new}")
                 one, two = t.call(calls[0], calls[1]), g.call("edit", {"script": calls[2]})
+                if one.startswith("error: this would cause new errors"):  # G keeps a draft with the same errors
+                    self.assertIn("this is a draft", two)
+                    self.assertEqual(sorted(re.findall(r"E_[A-Z]+ in \S+ .*", one)), sorted(re.findall(r"E_[A-Z]+ in \S+ .*", two)))
+                    g = Graph(t.files())
+                    continue
                 self.assertEqual(one.startswith("error"), two.startswith("error"), (seed, calls, one, two))
                 accepted += not two.startswith("error")
                 self.assertEqual({m: sorted(map(repr, x)) for m, x in meaning(t.files()).items()},
@@ -538,7 +698,8 @@ class Random_(unittest.TestCase):
         self.assertGreater(accepted, 10, "too few accepted changes to mean anything")
 
     def damaged_scripts(self, part):
-        """Random damage to scripts: the reply is text, and the program stays valid."""
+        """Random damage to scripts: the reply is text, and a refused script changes nothing. What is
+        accepted has the errors, and the meaning, of its text."""
         accepted = 0
         base = ["edit d1@r1", "replace s1: let q = 1", "insert after s2:", "  let w = [1,", "  2]", "delete s1..s2",
                 "add c: fn n() -> Int { return 1 }", "rename a.x y", "body:", "  return 1", "param add c.n k: Int = 2", "drop c.n",
@@ -564,13 +725,14 @@ class Random_(unittest.TestCase):
                 else:
                     accepted += 1
             q, diags = load_text(s.files())
-            self.assertEqual([d.render(q) for d in diags + check(q)], [])
-            self.assertEqual(check(s.program), [])
+            self.assertEqual(diags, [])
+            found = lambda p, ds: sorted((d.code, p.defs[d.def_id].qname) for d in ds if d.is_error)
+            self.assertEqual(found(s.program, s.messages), found(q, check(q)), seed)
             self.assertEqual(canon(q, q), canon(s.program, s.program))
         self.assertGreater(accepted, 10, "too few accepted scripts to mean anything")
 
 
-for _n in ("json_round_trip", "self_replacement", "refactoring", "damaged_scripts"):
+for _n in ("drafts", "json_round_trip", "self_replacement", "refactoring", "damaged_scripts"):
     for _i in range(PARTS):
         setattr(Random_, f"test_{_n}_{_i}", lambda self, n=_n, i=_i: getattr(self, n)(i))
 
