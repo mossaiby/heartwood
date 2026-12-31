@@ -327,6 +327,33 @@ Cost of G as a share of the others, with 95% intervals from resampling the runs 
 - **G was 18% slower than T+** on the large program although it cost the same, because it wrote more output.
 - **Parsing took at most 0.47% of the time.**
 
+### Drafts, and a smaller model
+
+`qwen3.5:9b` was added to see how a smaller model copes, five runs per task. After its first runs, G and J were changed to keep edits that leave errors as drafts, and only G was run again.
+
+| | T | T+ | G before drafts | G with drafts |
+|---|---|---|---|---|
+| **27B, solved:** small, medium, large | 90 of 90 | 90 of 90 | 88 of 90 | 90 of 90 |
+| **27B, cost per run:** small | 0.0107 | 0.0105 | 0.0132 | 0.0115 |
+| medium | 0.0263 | 0.0194 | 0.0223 | 0.0186 |
+| large | 0.0562 | 0.0316 | 0.0313 | 0.0297 |
+| **9B, solved:** small | 28 of 30 | 29 of 30 | 24 of 30 | 26 of 30 |
+| medium | 21 of 30 | 25 of 30 | 18 of 30 | 16 of 30 |
+| **9B, cost per run:** small | 0.0527 | 0.0290 | 0.0887 | 0.0597 |
+| medium | 0.1421 | 0.1007 | 0.1265 | 0.0891 |
+
+- **With the 27B model, drafts brought G level with T+ or slightly below it in cost.** The differences are within what chance can explain.
+- **They did not close the gap for the 9B model.** T+ solved the most tasks on both programs.
+- **J did badly.** With the 27B model on the large program, 2 of 5 finished runs were solved, and 25 of 36 writes were not valid JSON, mostly because of a missing bracket. It was stopped. Writing trees would need output that is forced to be valid JSON.
+
+**Changed after these runs.** All interfaces still lost edits whose meaning was clear, so each was checked for such losses in the same way:
+
+- G ignores handles that were copied from `show` into new code (236 refused edits of the 9B model), reads `add module.name:`, and lets `replace s2: if x > 1 {` change only the first line of a block.
+- T and T+ find old text that differs only in white space, or that includes the line numbers of `read`, if there is exactly one such place (97 refused edits differed only in white space).
+- An empty reply no longer ends a run, in any interface. It had ended six runs of G.
+
+All three interfaces are run again with both models.
+
 ### The same bug fix in each interface
 
 `page_count` must round up.

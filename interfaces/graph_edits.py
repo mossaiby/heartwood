@@ -6,7 +6,7 @@ import re
 
 from heartwood import CheckCache, Diag, Program, check, load_text, to_text
 from heartwood.change import Change, parse_block, parse_defs
-from heartwood.graph import If, Stmt, walk
+from heartwood.graph import For, If, Stmt, While, walk
 from heartwood.printer import Printer
 from heartwood.query import EditError, callers, locate, statement, statements, uses
 
@@ -18,7 +18,7 @@ _TARGET = r'(\w+\."[^"]*"(?:@r\d+)?|\S+)'
 # No line of valid code looks like one of these, except as said at LIKE_CODE. So operations may be indented.
 OPS = [(k, re.compile(r)) for k, r in {
     "edit": rf"edit {_TARGET}\s*$",
-    "add": r"add (\w+):(.*)$",
+    "add": r"add (\w+)(?:\.(\w+))?\s*:(.*)$",
     "replace": r"replace s(\d+)(?:\.\.s(\d+))?:(.*)$",
     "insert": r"insert (after|before) s(\d+):(.*)$",
     "insert_edge": r"insert (start|end):(.*)$",
@@ -40,6 +40,8 @@ TAKES_CODE = {"add", "replace", "insert", "insert_edge", "body", "signature", "d
 LIKE_CODE = {"body", "signature", "define"}  # `body: Str` can also be a field, inside the code of another operation
 WORDS = ("edit", "add", "replace", "insert", "delete", "body", "signature", "define", "rename", "move", "param", "member",
          "effects", "doc", "drop")
+# A handle copied from `show` along with the code. No valid line has two words in a row like this.
+_COPIED = re.compile(r"(?m)^([ \t]*)s\d+[ \t]+(?=[A-Za-z_?])")
 _MARK = re.compile(r"^(\s*)\x00(\d+)\x00")
 
 
@@ -283,7 +285,7 @@ it is now, with new revisions and handles, so there is no need to show it again.
                     + f": {line.strip()[:80]}")
         if not ops:
             raise EditError("the script is empty")
-        return [(k, a, "\n".join(c)) for k, a, c in ops]
+        return [(k, a, _COPIED.sub(r"\1", "\n".join(c))) for k, a, c in ops]
 
     def run(self, c: Change, ops: list) -> None:
         now = None  # the definition chosen by `edit`
@@ -305,9 +307,16 @@ it is now, with new revisions and handles, so there is no need to show it again.
                     now = d.id
                 case "add":
                     for d in parse_defs(code, a[0], f"`add {a[0]}`"):
+                        if a[1] and d.name != a[1]:
+                            raise EditError(f"`add {a[0]}.{a[1]}` defines `{d.name}`; use `add {a[0]}:` for any definitions")
+                        if old := c.p.index().get((a[0], d.kind == "test", d.name)):
+                            raise EditError(f"{a[0]} already has a definition named `{d.name}`; to replace it, use"
+                                            f" `edit {self.tag(old)}` and then `define:`")
                         c.add(a[0], d)
                 case "replace":
-                    c.splice(now, int(a[0]), int(a[1] or a[0]), parse_block(code, module, f"`replace s{a[0]}`"))
+                    what = f"`replace s{a[0]}`"
+                    new = None if a[1] else self.new_head(c, now, int(a[0]), code, module, what)
+                    c.splice(now, int(a[0]), int(a[1] or a[0]), new or parse_block(code, module, what))
                 case "insert":
                     c.insert(now, int(a[1]), parse_block(code, module, f"`insert {a[0]} s{a[1]}`"), a[0] == "after")
                 case "insert_edge":
@@ -350,6 +359,24 @@ it is now, with new revisions and handles, so there is no need to show it again.
                     if member:
                         raise EditError("use `member remove` for a field or case")
                     c.drop(d.id)
+
+    @staticmethod
+    def new_head(c: Change, did: int, h: int, code: str, module: str, what: str) -> list | None:
+        """`replace s2: if x > 1 {` changes only the first line of a block, and keeps what is inside."""
+        if not code.rstrip().endswith("{") or "\n" in code.strip():
+            return None
+        body, i = statement(c.own(did), h)
+        old = body[i]
+        if not isinstance(old, (If, For, While)):
+            return None
+        new = parse_block(code + "}", module, what)
+        if len(new) != 1 or type(new[0]) is not type(old):
+            return None
+        if isinstance(old, If):
+            new[0].then, new[0].els = old.then, old.els
+        else:
+            new[0].body = old.body
+        return new
 
     def accepted(self, c: Change, changed: list) -> str:
         """What changed, as it is now: what is needed to go on without reading again."""

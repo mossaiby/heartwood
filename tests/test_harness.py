@@ -133,6 +133,12 @@ class Loop(unittest.TestCase):
         told = [e["output"].endswith(REPEATED) for e in events if e["event"] == "tool"]
         self.assertEqual(told, [False, False, True, True, False, False, False, False])
 
+    def test_an_empty_reply_is_not_the_end(self):
+        for i in INTERFACES:
+            end, events = go("local-fix", i, [Reply(""), solve(TASKS["local-fix"], i), Reply(" \n")])
+            self.assertEqual((end["solved"], end["ended"], end["turns"]), (True, "done", 4), i)
+        self.assertEqual(go("local-fix", "T", [Reply("")] * 9, turns=3)[0]["ended"], "turn limit")
+
     def test_limits_and_refusal(self):
         look = [("files", {})]
         self.assertEqual(go("local-fix", "T", [look] * 9, turns=3)[0]["ended"], "turn limit")

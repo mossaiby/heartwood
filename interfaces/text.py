@@ -2,6 +2,8 @@
 T+: the same, plus semantic queries and refactoring tools."""
 from __future__ import annotations
 
+import re
+
 from heartwood import CheckCache, Diag, Program, canon, check, load_text, print_def
 from heartwood.change import Change
 from heartwood.printer import Printer
@@ -11,6 +13,33 @@ from .base import BOOL, STR, Interface, names_of, tool
 
 FILE = {**STR, "description": "for example orders.hw"}
 NAME = {**STR, "description": "module.name, or module.Type.member"}
+
+
+def _loosely(text: str, old: str, new: str) -> tuple[tuple[int, int], str] | None:
+    """The only place that differs from the old text just in white space, or in line numbers copied
+    from `read`, and what to put there. The white space around it stays."""
+    def place(old: str) -> tuple[int, int] | None:
+        parts = re.findall(r"\w+|[^\w\s]", old)
+        if not parts:
+            return None
+        rule = re.escape(parts[0])
+        for a, b in zip(parts, parts[1:]):  # two words need something between them
+            rule += (r"\s+" if re.match(r"\w", a) and re.match(r"\w", b) else r"\s*") + re.escape(b)
+        found = [m.span() for m in re.finditer(rule, text)]
+        if len(found) != 1:
+            return None
+        a, b = found[0]
+        cut = re.match(r"\w\w", text[max(0, a - 1):a + 1]) if a else None
+        return None if cut or re.match(r"\w\w", text[b - 1:b + 1]) else (a, b)  # not a part of a word
+
+    if at := place(old):
+        return at, new.strip()
+    number = re.compile(r"(?m)^[ \t]*(\d+)(?: |$)")
+    lines = [x for x in old.split("\n") if x.strip()]
+    if lines and all(number.match(x) for x in lines) and (at := place(number.sub("", old))):
+        if text.count("\n", 0, at[0]) + 1 == next(int(number.match(x)[1]) for x in lines if number.sub("", x).strip()):
+            return at, number.sub("", new).strip()
+    return None
 
 
 class Text(Interface):
@@ -103,11 +132,17 @@ set `all`. The list is applied in order, and only if every edit fits."""
         text = dict(self.text)
         for i, e in enumerate(edits, 1):
             m = self.module(e["file"])
-            n = text[m].count(e["old"]) if e["old"] else 0
+            old, new = e["old"], e["new"]
+            n = text[m].count(old) if old else 0
+            if n == 0 and (found := _loosely(text[m], old, new)):
+                (a, b), new = found
+                text[m] = text[m][:a] + new + text[m][b:]
+                continue
             if n == 0 or n > 1 and not e.get("all"):
-                why = "was not found" if n == 0 else f"occurs {n} times; add context or set `all`"
+                there = "; the new text is already there" if new.strip() and new in text[m] else ""
+                why = f"was not found{there}" if n == 0 else f"occurs {n} times; add context or set `all`"
                 raise EditError(f"edit {i}: the old text {why}. Nothing was changed.")
-            text[m] = text[m].replace(e["old"], e["new"])
+            text[m] = text[m].replace(old, new)
         self.text = text
         return self.done()
 

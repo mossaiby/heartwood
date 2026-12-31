@@ -145,6 +145,8 @@ def _loop(task: Task, cls, model: Model, limits: Limits, log: Log, system: str, 
             messages.append({"role": "tools", "results": results})
         elif reply.stop == "length":
             messages.append({"role": "user", "text": "Your reply was cut off. Please go on."})
+        elif reply.stop == "end" and not reply.text.strip():
+            messages.append({"role": "user", "text": "Your reply was empty. Go on with a tool call, or say in one sentence that you are done."})
         else:
             ended = "refused" if reply.stop == "refused" else "done"
             break

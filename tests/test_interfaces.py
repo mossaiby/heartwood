@@ -275,6 +275,35 @@ class ScriptLayout(unittest.TestCase):
         want = self.result(flat)
         self.assertEqual(self.result(flat.replace("\nsig", "\n  sig").replace("\nbody", "\n  body")), want)
 
+    def test_handles_copied_into_code(self):
+        want = self.result("edit a.mail@r1\nbody:\n  let y = to\n  return Mail { to: y, body: \"\" }")
+        for code in ("body:\ns1   let y = to\ns2   return Mail { to: y, body: \"\" }", "body: s1 let y = to\n  s2 return Mail { to: y, body: \"\" }"):
+            self.assertEqual(self.result("edit a.mail@r1\n" + code), want)
+        # a variable may be called s1
+        out = self.result("edit a.mail@r1\nbody:\n  var s1 = to\n  s1 = to\n  return Mail {\n    to:\n    s1\n    , body: s1 }")["a"]
+        self.assertIn("  s1 = to\n", out)
+        self.assertIn("to: s1, body: s1", out)
+
+    def test_add_with_the_name(self):
+        code = "fn n(x: Int) -> Int { return x }"
+        self.assertEqual(self.result(f"add a.n: {code}"), self.result(f"add a: {code}"))
+        g = Graph(self.FILES)
+        self.assertIn("`add a.m` defines `n`", g.call("edit", {"script": f"add a.m: {code}"}))
+        self.assertIn("to replace it, use `edit d2@r1` and then `define:`", g.call("edit", {"script": "add a: fn mail() {}"}))
+        self.assertEqual(g.files(), Graph(self.FILES).files())
+
+    def test_new_first_line_of_a_block(self):
+        files = {"a": "fn f(n: Int) -> Int {\n  var x = n\n  if x > 1 {\n    x = 1\n  } else {\n    x = 2\n  }\n"
+                      "  while x < 5 {\n    x = x + 1\n  }\n  for i in range(0, 3) {\n    x = x + i\n  }\n  return x\n}\n"}
+        g = Graph(files)
+        out = g.call("edit", {"script": "edit a.f@r1\nreplace s2: if x > 7 {\nreplace s5: while x < 9 {\nreplace s7: for i in range(1, 3) {"})
+        self.assertTrue(out.endswith("0 errors"), out)
+        self.assertEqual(g.files()["a"], files["a"].replace("x > 1", "x > 7").replace("x < 5", "x < 9").replace("range(0", "range(1"))
+        for wrong in ("replace s1: if x > 7 {", "replace s2: while x > 7 {", "replace s2..s5: if x > 7 {"):
+            g = Graph(files)
+            self.assertIn("missing `}`", g.call("edit", {"script": "edit a.f@r1\n" + wrong}))
+            self.assertEqual(g.files(), files)
+
     def test_a_field_is_not_an_operation(self):
         code = "return Mail {\n    to: to,\n    body: \"hello\",\n  }"
         for start in ("body:\n  ", "  body:\n  ", "replace s1..s2:\n  ", "replace s1..s2: "):
@@ -294,6 +323,24 @@ class ScriptLayout(unittest.TestCase):
 
 
 class TextTools(unittest.TestCase):
+    def test_old_text_that_differs_only_in_spaces(self):
+        code = "fn f(a: Int) -> Int {\n  let x = 100 - a\n  if x > 1 {\n    return x\n  }\n  return a\n}\n"
+        def go(old, new):
+            s = Text({"a": code})
+            return s.call("replace", {"edits": [{"file": "a.hw", "old": old, "new": new}]}), s.files()["a"]
+        for old, new, want in [
+            ("let x=100-a", "let x = 5", ("let x = 100 - a", "let x = 5")),
+            ("if x > 1 {\nreturn x\n}\n", "if x > 2 {\n    return x\n  }\n", ("x > 1", "x > 2")),
+            ("2   let x = 100 - a\n3   if x > 1 {", "2   let x = 7\n3   if x > 3 {", ("100 - a\n  if x > 1", "7\n  if x > 3")),
+        ]:
+            out, text = go(old, new)
+            self.assertEqual((out, text), ("0 errors", code.replace(*want)), old)
+        for old in ("letx = 100", "et  x = 100", "return  ", "3   let x = 100 - a", "200 - a", "x  > 2", "100  let", ""):
+            out, text = go(old, "zzz")
+            self.assertIn("Nothing was changed", out, old)
+            self.assertEqual(text, code)
+        self.assertIn("the new text is already there", go("let y = 1", "return a")[0])
+
     def test_one_file_for_all_edits(self):
         edits = [{"old": "page: Int", "new": "p: Int"}, {"old": "str(page)", "new": "str(p)"}]
         want = Text(SAMPLE)
